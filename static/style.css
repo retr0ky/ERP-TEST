@@ -615,7 +615,7 @@ form.vatform { margin: 0; }
 .delta.good { color: var(--ok); }
 
 /* receipt page */
-.receipt-wrap { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 2rem; align-items: start; }
+.receipt-wrap { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 300px); justify-content: center; gap: 2rem; align-items: start; }
 .receipt-side { display: grid; gap: .5rem; align-content: start; }
 .receipt-side .btn { width: 100%; }
 .receipt-side form { display: block; margin: 0; }
@@ -639,7 +639,7 @@ form.vatform { margin: 0; }
 .custinfo { display: flex; flex-wrap: wrap; gap: .25rem .75rem; justify-content: center; font-size: var(--t-xs); margin-top: .5rem; }
 .custinfo a { color: inherit; }
 .void-stamp {
-  position: absolute; top: 4.5rem; right: 1rem; padding: .25rem .75rem; border: 3px solid #B3261E; color: #B3261E;
+  position: absolute; bottom: 4.5rem; right: 1.25rem; padding: .25rem .75rem; border: 3px solid #B3261E; color: #B3261E;
   font-family: var(--font); font-weight: 800; font-size: var(--t-xl); letter-spacing: .08em; transform: rotate(-8deg);
   opacity: .85; pointer-events: none; animation: stamp .45s var(--spring) both;
 }
@@ -756,5 +756,6 @@ form.vatform { margin: 0; }
   .receipt.paper::after { display: none; }
   .receipt, .receipt table { width: 100%; }
   .receipt th, .receipt td { padding: 1px 2px; color: #000; }
+  .receipt, .receipt * { color: #000 !important; border-color: #000 !important; } /* thermal heads print grey faintly */
   .void-stamp { position: static; display: block; text-align: center; transform: none; animation: none; margin: 2mm 0; font-size: 14px; }
 }

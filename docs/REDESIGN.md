@@ -44,9 +44,11 @@ total in big figures. Everything around it is quiet and functional.
 | `--paper` | `#FBFAF5` | `#F2F0E8` | receipt paper (both themes) |
 | `--paper-ink` | `#1C1B18` | `#1C1B18` | receipt text |
 
-Type: **Onest** (Google Fonts, has Cyrillic) for the UI; **IBM Plex Mono** (Cyrillic)
-only inside the receipt/cart paper and on the printed receipt. Fallbacks are system
-fonts, so offline it still works. Scale: 13 / 14 / 16 / 20 / 28 / 40 px.
+Type: **Onest** (has Cyrillic) for the UI; **IBM Plex Mono** (Cyrillic) only inside
+the receipt/cart paper and on the printed receipt. Both are **self-hosted** in
+`static/fonts/` via `static/fonts.css` (latin, latin-ext, cyrillic subsets, OFL):
+the app's CSP (`CSP` in `app.py`) only allows same-origin styles, and a till may be
+offline. Fallbacks are system fonts. Scale: 13 / 14 / 16 / 20 / 28 / 40 px.
 
 Radius: 6px controls, 10px panels; the receipt has square corners (paper).
 
@@ -87,6 +89,30 @@ Radius: 6px controls, 10px panels; the receipt has square corners (paper).
 - [x] `inventory.html` + `_inv_rows.html`, `product_form.html` (delete moved)
 - [x] `sales.html`, `receipt.html`, `logs.html`, `accounts.html`
 - [x] `login.html`, `admin_pin.html`, `adjust.html`, `set_form.html`, `error.html`
-- [ ] Screenshots at 1440px and 390px, light + dark; fix what looks off
+- [x] Screenshots at 1440px and 390px, light + dark; fix what looks off
 - [x] Test suites still pass (`python3 -m pytest`)
-- [ ] README / CHANGELOG updated
+- [x] Browser run of the whole sale in Chromium (`tests/e2e/`): no console errors
+- [x] README / CHANGELOG updated
+
+## Things worth knowing (found while building)
+
+- The shared helpers (`ERP.money`, `ERP.toast`) are in `<head>` on purpose: some
+  page scripts (sales.html) sit inside `{% block content %}` and run before the end
+  of `<body>`.
+- The cart partial carries its payment lines as JSON (`<script id="pay-data">`), so
+  `initPay()` reads fresh data after every AJAX swap instead of the page-load copy.
+- `erpFx` (pos.html) is the only thing that repaints the cart. Its out-of-order guard
+  (`fxSeq`) must stay.
+- Set tiles post to `/pos/add/set/<id>/items`. The old browse modal built that URL
+  with `/\/0$/` and posted to set 0, so adding a set from a search never worked.
+  Fixed with `/\/0\/items$/`.
+- While searching, sets are placed **after** the products (DOM order = Enter order), so
+  a barcode scan adds the product, not a set that contains it.
+- Picking a category clears the search text (same as before the redesign).
+- `/pos/search` JSON now also has `low` (the product's reorder level) for the amber
+  "N left" on tiles. That is the only backend change.
+- The `.till` column is `position: sticky`, which makes its own stacking context;
+  it has `z-index: 50` so the payment sheet inside it covers the top bar.
+- Local scripts: `.env` sets `TURSO_URL`, which wins over `ERP_DB`. Blank
+  `TURSO_URL` and `TURSO_DATABASE_URL` for anything that should touch a copy
+  (the pytest suites already do).

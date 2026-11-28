@@ -16,7 +16,7 @@
     {% endif %}
   </div>
   <label>Quantity<input name="qty" type="number" min="1" value="1" inputmode="numeric" autofocus required></label>
-  <label>Reason <span class="hint">Shows in the stock log</span><input name="reason" maxlength="200" placeholder="e.g. delivery from supplier"></label>
+  <label>Reason<input name="reason" maxlength="200" placeholder="e.g. delivery from supplier"><span class="hint">Shows in the stock log</span></label>
   <div class="actions">
     <button class="btn">Apply</button>
     <a class="btn ghost" href="{{ url_for('inventory') }}">Cancel</a>

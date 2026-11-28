@@ -1,5 +1,23 @@
 ERP CHANGELOG (single file from 2026-11-24 onward)
 
+==== 2026-11-28: Frontend redesign ("till roll") ====
+Plan, tokens and handoff notes: docs/REDESIGN.md. Templates + static/style.css only, one backend line
+(/pos/search returns "low" = reorder level).
+- New look: light theme by default, dark theme, or follow the OS (Auto/Light/Dark button in the top bar
+  replaces the 7 colour palettes). One accent (price-tag yellow) for the main action; red only for
+  delete/void/out of stock; green for change/stock in. No glows or gradients.
+- Fonts self-hosted (Onest + IBM Plex Mono, with Cyrillic) - the CSP blocked Google Fonts, and the till can be offline.
+- POS: products are on the page (no Browse window). One search box: type or scan, Enter adds the highlighted
+  product, arrow keys move it; typing anywhere on the page goes to the search box. Category chips in one row.
+  The cart is a receipt with lines that print in, quantities that pulse and a total that counts up.
+  Phones get a bottom bar with the total. Payment is a sheet (bottom sheet on phones) with Esc/backdrop close.
+- Fixed: adding a set from a search posted to set 0 and did nothing (old bug in the browse window).
+- Inventory: quiet row actions (Stock, Edit, + Cart); Delete moved to the product edit page.
+- Sales: whole row opens the receipt; voided sales struck through. Receipt page drawn as paper with a VOID
+  stamp; print is 80mm, solid black.
+- Page changes cross-fade (View Transitions); everything respects reduced motion.
+- tests/e2e/pos.e2e.js: optional browser run of a whole sale (see tests/e2e/README.md).
+
 ==== 2026-11-28: Audit fixes (security, money, stock, speed) ====
 Schema v8 (migrates itself on first boot): sales.voided_at / voided_by, login_throttle table.
 Security

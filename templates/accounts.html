@@ -50,7 +50,7 @@
 <form method="post" action="{{ url_for('account_new') }}" class="form panel no-print">
 {{ csrf_field }}
   <label>Username<input name="username" required maxlength="32" autocomplete="off" autocapitalize="none" placeholder="lowercase, e.g. bat"></label>
-  <label>Password <span class="hint">At least {{ min_len }} characters</span><input name="password" type="password" required minlength="{{ min_len }}" autocomplete="new-password"></label>
+  <label>Password<input name="password" type="password" required minlength="{{ min_len }}" autocomplete="new-password"><span class="hint">At least {{ min_len }} characters</span></label>
   <label>Role
     <select name="role">
       <option value="cashier" selected>cashier</option>

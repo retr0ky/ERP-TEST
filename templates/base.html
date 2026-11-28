@@ -13,10 +13,36 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Onest:wght@400;500;600;700;800&display=swap">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 2h22v26l-3.7-2.6-3.6 2.6-3.7-2.6-3.6 2.6-3.7-2.6L5 28z' fill='%2314171A'/%3E%3Cpath d='M16 8v14M11 12l10-3M11 16l10-3' stroke='%23FFD23F' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="{{ url_for('static', filename='fonts.css') }}?v={{ asset_v('fonts.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_v('style.css') }}">
+  <script>
+  /* Shared helpers - every page. */
+  window.ERP = window.ERP || {};
+  ERP.cur = {{ CURRENCY | tojson }};
+  /* money like the server's |money filter: 1,900,000₮ or 12,345.50₮ */
+  ERP.money = function (n) {
+    n = Math.round((Number(n) || 0) * 100) / 100;
+    var neg = n < 0 ? "-" : "";
+    var parts = Math.abs(n).toFixed(2).replace(/\.00$/, "").split(".");
+    return neg + parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (parts[1] ? "." + parts[1] : "") + ERP.cur;
+  };
+  ERP.toast = function (msg, bad) {
+    var t = document.getElementById("erp-toast");
+    if (!t) {
+      t = document.createElement("div");
+      t.id = "erp-toast"; t.setAttribute("role", "status"); t.setAttribute("aria-live", "polite");
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.className = "erp-toast" + (bad ? " bad" : "");
+    void t.offsetWidth;
+    t.classList.add("show");
+    clearTimeout(t._timer);
+    t._timer = setTimeout(function () { t.classList.remove("show"); }, bad ? 3200 : 1600);
+  };
+
+  </script>
 </head>
 <body>
   {% set ep = request.endpoint or '' %}
@@ -56,31 +82,6 @@
     {% block content %}{% endblock %}
   </main>
   <script>
-  /* Shared helpers - every page. */
-  window.ERP = window.ERP || {};
-  ERP.cur = {{ CURRENCY | tojson }};
-  /* money like the server's |money filter: 1,900,000₮ or 12,345.50₮ */
-  ERP.money = function (n) {
-    n = Math.round((Number(n) || 0) * 100) / 100;
-    var neg = n < 0 ? "-" : "";
-    var parts = Math.abs(n).toFixed(2).replace(/\.00$/, "").split(".");
-    return neg + parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (parts[1] ? "." + parts[1] : "") + ERP.cur;
-  };
-  ERP.toast = function (msg, bad) {
-    var t = document.getElementById("erp-toast");
-    if (!t) {
-      t = document.createElement("div");
-      t.id = "erp-toast"; t.setAttribute("role", "status"); t.setAttribute("aria-live", "polite");
-      document.body.appendChild(t);
-    }
-    t.textContent = msg;
-    t.className = "erp-toast" + (bad ? " bad" : "");
-    void t.offsetWidth;
-    t.classList.add("show");
-    clearTimeout(t._timer);
-    t._timer = setTimeout(function () { t.classList.remove("show"); }, bad ? 3200 : 1600);
-  };
-
   /* Theme: Auto -> Light -> Dark */
   (function () {
     var btn = document.getElementById("theme-btn"), lbl = document.getElementById("theme-lbl");

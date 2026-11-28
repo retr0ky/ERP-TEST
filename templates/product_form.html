@@ -30,12 +30,12 @@
       {% endfor %}
     </select>
   </label>
-  <label>SKU <span class="hint">Optional</span><input name="sku" value="{{ p['sku'] or '' }}"></label>
-  <label>Barcode <span class="hint">Scan it, or type a short code like 120mmfan</span><input name="barcode" value="{{ p['barcode'] or '' }}"></label>
-  <label>Cost ({{ CURRENCY }})<input name="cost" type="number" step="0.01" min="0" inputmode="decimal" value="{{ p['cost'] or 0 }}"></label>
-  <label>Price ({{ CURRENCY }})<input name="price" type="number" step="0.01" min="0" inputmode="decimal" value="{{ p['price'] or 0 }}"></label>
+  <label>SKU<input name="sku" value="{{ p['sku'] or '' }}"><span class="hint">Optional</span></label>
+  <label>Barcode<input name="barcode" value="{{ p['barcode'] or '' }}"><span class="hint">Scan it, or type a short code like 120mmfan</span></label>
+  <label>Cost ({{ CURRENCY }})<input name="cost" type="number" step="0.01" min="0" inputmode="decimal" value="{{ ('%.2f' % ((p['cost'] or 0) | float)) | replace('.00', '') }}"></label>
+  <label>Price ({{ CURRENCY }})<input name="price" type="number" step="0.01" min="0" inputmode="decimal" value="{{ ('%.2f' % ((p['price'] or 0) | float)) | replace('.00', '') }}"></label>
   <label>In stock<input name="qty" type="number" min="0" inputmode="numeric" value="{{ p['qty'] or 0 }}"></label>
-  <label>Reorder at <span class="hint">Shows as low stock at or below this</span><input name="low_stock_at" type="number" min="0" inputmode="numeric" value="{{ p['low_stock_at'] or 5 }}"></label>
+  <label>Reorder at<input name="low_stock_at" type="number" min="0" inputmode="numeric" value="{{ p['low_stock_at'] or 5 }}"><span class="hint">Shows as low stock at or below this</span></label>
   <label class="wide">Specifications<textarea name="specifications" rows="3">{{ p['specifications'] or '' }}</textarea></label>
   <div class="actions">
     <button class="btn">{{ 'Save changes' if pid else 'Add product' }}</button>

@@ -20,7 +20,7 @@
       <label class="search-field">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input id="pos-q" type="search" value="{{ q }}" autocomplete="off" spellcheck="false" autofocus
-               placeholder="Search or scan: name, SKU, barcode, brand" aria-label="Search or scan products">
+               placeholder="Search or scan a product" aria-label="Search or scan products">
         <span class="hint" aria-hidden="true"><kbd>Enter</kbd> adds</span>
       </label>
       <div class="chips" id="cat-chips" role="toolbar" aria-label="Categories">
@@ -32,6 +32,7 @@
       </div>
     </div>
 
+    {% macro setblock() %}
     <div id="set-wrap"{% if not sets or cat %} hidden{% endif %}>
       <h2 class="shelf-h">Sets <span class="muted" id="set-count">{{ sets | length }}</span></h2>
       <div class="tiles" id="set-grid">
@@ -44,8 +45,10 @@
         {% endfor %}
       </div>
     </div>
+    {% endmacro %}
+    {% if not q %}{{ setblock() }}{% endif %}
 
-    <h2 class="shelf-h"><span id="grid-title">{% if q %}Results for “{{ q }}”{% elif cat %}{{ browse_title }}{% else %}All products{% endif %}</span>
+    <h2 class="shelf-h" id="grid-head"><span id="grid-title">{% if q %}Results for “{{ q }}”{% elif cat %}{{ browse_title }}{% else %}All products{% endif %}</span>
       <span class="muted" id="grid-count">{{ products | length }}</span></h2>
     <div class="tiles" id="grid">
       {% for p in products[:GRID_MAX] %}
@@ -59,6 +62,7 @@
       {% endfor %}
     </div>
     <p class="grid-more" id="grid-more"{% if products | length <= GRID_MAX %} hidden{% endif %}>Showing the first {{ GRID_MAX }}. Search or pick a category to narrow it down.</p>
+    {% if q %}{{ setblock() }}{% endif %}
     <div class="empty" id="grid-empty"{% if products %} hidden{% endif %}>
       <p id="grid-empty-text">{% if q %}No product matches “{{ q }}”.{% else %}No products here yet.{% endif %}</p>
       <p><a class="btn ghost" href="{{ url_for('product_new') }}">Add a product</a></p>
@@ -202,7 +206,7 @@ document.addEventListener('submit', function (e) {
     });
     setGrid.replaceChildren(...hits.map((s) => {
       const short = s.short && s.short.length;
-      return tile(addSetUrl.replace(/\/0$/, '/' + s.id), ' set' + (short ? ' oos' : ''), s.name,
+      return tile(addSetUrl.replace(/\/0\/items$/, '/' + s.id + '/items'), ' set' + (short ? ' oos' : ''), s.name,
                   (s.components || []).map((c) => c.name).join(' + '), s.unit_price,
                   short ? 'short: ' + s.short.join(', ') : s.available + ' ready', '');
     }));
@@ -220,7 +224,14 @@ document.addEventListener('submit', function (e) {
     }));
     animateIn(grid);
   }
-  function tiles() { return [...setGrid.querySelectorAll('.tile'), ...grid.querySelectorAll('.tile')].filter((b) => b.offsetParent); }
+  // document order: while searching, sets sit below the products (see placeSets)
+  function tiles() { return [...document.querySelectorAll('#set-grid .tile, #grid .tile')].filter((b) => b.offsetParent); }
+  // Searching or scanning: products first, so Enter adds the exact product, not a set
+  // that merely contains it. Browsing: sets stay on top as quick-add buttons.
+  const gridHead = document.getElementById('grid-head');
+  function placeSets() {
+    if (input.value.trim()) more.after(setWrap); else gridHead.before(setWrap);
+  }
   function paintHl() {
     const list = tiles(), on = !!input.value.trim() && document.activeElement === input;
     if (hl >= list.length) hl = Math.max(0, list.length - 1);
@@ -248,6 +259,7 @@ document.addEventListener('submit', function (e) {
       shown = k; hl = 0;
       paintProducts(items);
       const nsets = paintSets(term);
+      placeSets();
       title.textContent = term ? 'Results for “' + term + '”' : catName;
       count.textContent = items.length >= LIMIT ? LIMIT + '+' : items.length;
       more.hidden = items.length < LIMIT;
@@ -294,6 +306,7 @@ document.addEventListener('submit', function (e) {
     chips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === btn));
     currentCat = btn.dataset.cat ? parseInt(btn.dataset.cat, 10) : null;
     catName = btn.dataset.name || 'All products';
+    input.value = '';   // a category means "show me all of these", not "these AND my last search"
     btn.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
     lookup();
   });

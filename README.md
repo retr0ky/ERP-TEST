@@ -1,7 +1,8 @@
 # ERP - POS + Inventory
 
 Flask + SQLite (or hosted Turso/libsql) point of sale for one shop. No build step:
-Jinja templates, one stylesheet, a little inline JS.
+Jinja templates, one stylesheet, a little inline JS. Design notes, tokens and how the
+POS front end fits together: `docs/REDESIGN.md`.
 
 ## Run locally
 
@@ -34,8 +35,9 @@ PIN so the cashier's PIN is not also the admin's password.
 
 ## Pages
 
-- `/`, `/pos`: point of sale. Search or scan, tap products and sets into the cart, split
-  payment across methods (Leasing needs a note), optional VAT, Complete sale.
+- `/`, `/pos`: point of sale. Type or scan into the search box (Enter adds the highlighted
+  product; typing anywhere on the page lands there), or tap products, sets and category
+  chips. Split payment across methods (Leasing needs a note), optional VAT, Complete sale.
 - `/inventory`: products (live filter, sort, low-stock), sets, categories, deleted products,
   stock in/out with a reason.
 - `/sales`: sales, newest first, 100 per page, searchable by ref, phone, note, item name or
@@ -102,6 +104,8 @@ python3 -m pytest             # runs every suite
 python3 tests/test_fixes.py   # or one suite at a time
 ```
 
+`tests/e2e/` has an optional headless-browser run of a whole sale (see its README).
+
 Each suite works on its own throwaway database file (`tests/*.db`, gitignored). None of them
 touches the real `erp.db` or Turso.
 
@@ -110,7 +114,9 @@ touches the real `erp.db` or Turso.
 ```
 app.py              routes, schema + migrations, DB adapter (SQLite / libsql)
 templates/          Jinja templates (_cart_panel / _inv_rows are AJAX partials)
-static/style.css    the one stylesheet, themes and print styles included
+static/style.css    the one stylesheet: tokens (light/dark), components, motion, 80mm print
+static/fonts*       self-hosted Onest + IBM Plex Mono (the CSP allows same-origin fonts only)
+docs/REDESIGN.md    design plan, tokens, motion, and gotchas for the front end
 api/index.py        Vercel entrypoint;  wsgi.py: gunicorn entrypoint
 sync_to_turso.py    local -> Turso copy
 tests/              script suites + conftest.py (pytest runner)

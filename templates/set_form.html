@@ -13,7 +13,7 @@
 <form method="post" action="{{ action_url }}" class="form panel">
 {{ csrf_field }}
   <label>Set name<input name="name" value="{{ s['name'] or '' }}" required autofocus placeholder="e.g. Ryzen 7 + B650 combo"></label>
-  <label>Set price ({{ CURRENCY }}) <span class="hint">Leave empty to charge the parts total</span><input name="price" type="number" step="0.01" min="0" inputmode="decimal" value="{{ s['price'] if s['price'] is not none else '' }}"></label>
+  <label>Set price ({{ CURRENCY }})<input name="price" type="number" step="0.01" min="0" inputmode="decimal" value="{{ (('%.2f' % (s['price'] | float)) | replace('.00', '')) if s['price'] is not none and s['price'] != '' else '' }}"><span class="hint">Leave empty to charge the parts total</span></label>
   <label class="wide">Description<textarea name="description" rows="2">{{ s['description'] or '' }}</textarea></label>
 
   <div class="span">
