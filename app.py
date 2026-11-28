@@ -1961,7 +1961,7 @@ def pos_search():
     q = (request.args.get("q") or "").strip()
     cat_id = to_int(request.args.get("cat"))
     sql = """SELECT p.id, p.name, p.price, p.qty, IFNULL(p.sku,'') AS sku,
-                    IFNULL(p.barcode,'') AS barcode, c.name AS category
+                    IFNULL(p.barcode,'') AS barcode, c.name AS category, p.low_stock_at
              FROM products p LEFT JOIN categories c ON c.id = p.category_id
              WHERE p.active = 1"""
     args = []
@@ -1982,6 +1982,7 @@ def pos_search():
             "id": r["id"], "name": r["name"], "price": money(r["price"]),
             "price_num": float(r["price"]), "amount": float(r["price"]), "qty": r["qty"],
             "code": r["barcode"] or r["sku"], "category": r["category"] or "",
+            "low": r["low_stock_at"],
         })
     return jsonify(out)
 

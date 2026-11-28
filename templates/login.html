@@ -1,13 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Log in{% endblock %}
 {% block content %}
-<h1>ERP log in</h1>
-<form method="post" class="payform">
+<div class="auth">
+  <div class="auth-card">
+    <div class="brand" aria-hidden="true" style="margin-bottom:1.5rem"><span class="brand-mark">₮</span><span>ERP</span></div>
+    <h1>Log in to the till</h1>
+    <p class="lede">Use the account your admin gave you.</p>
+    <form method="post" class="panel">
 {{ csrf_field }}
-  <input name="username" type="text" autocomplete="username" autofocus required
-         placeholder="Username" maxlength="32">
-  <input name="password" type="password" autocomplete="current-password" placeholder="Password">
-  <input type="hidden" name="nxt" value="{{ nxt }}">
-  <button class="btn">Log in</button>
-</form>
+      <label>Username
+        <input name="username" type="text" autocomplete="username" autocapitalize="none" autofocus required maxlength="32">
+      </label>
+      <label>Password
+        <input name="password" type="password" autocomplete="current-password">
+      </label>
+      <input type="hidden" name="nxt" value="{{ nxt }}">
+      <button class="btn big">Log in</button>
+    </form>
+  </div>
+</div>
 {% endblock %}

@@ -1,18 +1,21 @@
 {% extends "base.html" %}
-{% block title %}Admin PIN{% endblock %}
+{% block title %}Manager PIN{% endblock %}
 {% block content %}
-<form method="post" action="{{ back }}" class="form payform">
-  <h2>Manager PIN required</h2>
-  <p class="muted small">Edits, deletes, stock-outs, voids, sets and accounts are admin-only.
-    Enter the manager PIN to unlock the admin tier for {{ admin_window // 60 }} minutes,
-    or log in as an admin.</p>
+<div class="auth">
+  <form method="post" action="{{ back }}" class="auth-card panel">
+    <h1>Manager PIN</h1>
+    <p class="lede">This action needs a manager. The PIN unlocks edits, deletes, stock-outs, voids, sets and accounts on this till for {{ admin_window // 60 }} minutes.</p>
 {{ csrf_field }}
-  {% if pin_error %}<div class="flash error">{{ pin_error }}</div>{% endif %}
-  {% for key, value in form.items() %}{% if key not in ('csrf', 'admin_pin') %}
-  <input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
-  <input type="password" name="admin_pin" id="admin_pin" autocomplete="off" autofocus
-         placeholder="Manager PIN" maxlength="32">
-  <button class="btn big">Unlock and continue</button>
-</form>
+    {% if pin_error %}<div class="flash error" role="alert">{{ pin_error }}</div>{% endif %}
+    {% for key, value in form.items() %}{% if key not in ('csrf', 'admin_pin') %}
+    <input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
+    <label>PIN
+      <input type="password" name="admin_pin" id="admin_pin" autocomplete="off" autofocus
+             inputmode="numeric" maxlength="32">
+    </label>
+    <button class="btn big">Unlock and continue</button>
+    <a class="btn ghost" href="javascript:history.back()">Go back</a>
+  </form>
+</div>
 <script>document.getElementById('admin_pin').focus();</script>
 {% endblock %}

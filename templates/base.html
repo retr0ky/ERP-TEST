@@ -2,70 +2,125 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}ERP{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_v('style.css') }}">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}ERP{% endblock %} · ERP</title>
   <script>
+    /* theme before first paint: "light" | "dark" | absent = follow the OS */
     (function () {
-      var t = localStorage.getItem("erp-theme");
-      if (t && t !== "crimson") document.documentElement.setAttribute("data-theme", t);
+      try {
+        var t = localStorage.getItem("erp-theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
     })();
   </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Onest:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_v('style.css') }}">
 </head>
 <body>
+  {% set ep = request.endpoint or '' %}
+  {% if me %}
   <header class="topbar no-print">
-    <a class="brand" href="{{ url_for('pos') }}">ERP</a>
-    <nav>
-      {% set ep = request.endpoint %}
-      <a class="{{ 'active' if ep and ep.startswith('pos') }}" href="{{ url_for('pos') }}">POS</a>
-      <a class="{{ 'active' if ep and (ep == 'inventory' or ep == 'inventory_deleted' or ep.startswith('product_') or ep.startswith('category_')) }}" href="{{ url_for('inventory') }}">Inventory</a>
+    <a class="brand" href="{{ url_for('pos') }}" aria-label="ERP - point of sale">
+      <span class="brand-mark" aria-hidden="true">₮</span><span class="brand-name">ERP</span>
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a class="{{ 'active' if ep.startswith('pos') }}" href="{{ url_for('pos') }}">Sell</a>
+      <a class="{{ 'active' if ep in ('inventory', 'inventory_deleted', 'set_new', 'set_edit') or ep.startswith('product_') or ep.startswith('category_') }}" href="{{ url_for('inventory') }}">Inventory</a>
       <a class="{{ 'active' if ep in ('sales', 'receipt') }}" href="{{ url_for('sales') }}">Sales</a>
+      {% if is_admin %}
+      <span class="sep" aria-hidden="true"></span>
+      <a class="{{ 'active' if ep == 'logs' }}" href="{{ url_for('logs') }}">Stock log</a>
+      <a class="{{ 'active' if ep.startswith('account') }}" href="{{ url_for('accounts') }}">Accounts</a>
+      {% endif %}
     </nav>
-    {% if is_admin %}
-    <nav><a class="{{ 'active' if request.endpoint == 'logs' }}" href="{{ url_for('logs') }}">Logs</a>
-    <a class="{{ 'active' if request.endpoint and request.endpoint.startswith('account') }}" href="{{ url_for('accounts') }}">Accounts</a></nav>
-    {% endif %}
     <div class="userbox">
-      {% if me %}<span class="username muted">{{ me['username'] }} ({{ me['role'] }})</span>{% endif %}
-      <a class="danger-link" href="{{ url_for('logout') }}">Log out</a>
-    </div>
-    <div class="themesel">
-      <label for="erp-theme" class="small muted">Theme</label>
-      <select id="erp-theme" title="Colour palette">
-        <option value="crimson">Crimson</option>
-        <option value="ember">Ember</option>
-        <option value="ocean">Ocean</option>
-        <option value="forest">Forest</option>
-        <option value="violet">Violet</option>
-        <option value="slate">Slate</option>
-        <option value="paper">Paper</option>
-      </select>
+      <span class="who"><b>{{ me['username'] }}</b> · {{ me['role'] }}</span>
+      <button type="button" class="theme-btn" id="theme-btn" title="Switch theme">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+        <span class="lbl" id="theme-lbl">Auto</span>
+      </button>
+      <a class="logout" href="{{ url_for('logout') }}">Log out</a>
     </div>
   </header>
+  {% endif %}
   <main class="{% block mainclass %}{% endblock %}">
+    {% block flashes %}
     {% with msgs = get_flashed_messages(with_categories=true) %}
       {% for cat, msg in msgs %}
-        <div class="flash {{ cat }}">{{ msg }}</div>
+        <div class="flash {{ cat }}" role="status">{{ msg }}</div>
       {% endfor %}
     {% endwith %}
+    {% endblock %}
     {% block content %}{% endblock %}
   </main>
   <script>
-    (function () {
-      var sel = document.getElementById("erp-theme");
-      if (!sel) return;
-      sel.value = localStorage.getItem("erp-theme") || "crimson";
-      sel.addEventListener("change", function () {
-        var v = sel.value;
-        if (v === "crimson") {
-          document.documentElement.removeAttribute("data-theme");
-          localStorage.removeItem("erp-theme");
-        } else {
-          document.documentElement.setAttribute("data-theme", v);
-          localStorage.setItem("erp-theme", v);
-        }
-      });
-    })();
+  /* Shared helpers - every page. */
+  window.ERP = window.ERP || {};
+  ERP.cur = {{ CURRENCY | tojson }};
+  /* money like the server's |money filter: 1,900,000₮ or 12,345.50₮ */
+  ERP.money = function (n) {
+    n = Math.round((Number(n) || 0) * 100) / 100;
+    var neg = n < 0 ? "-" : "";
+    var parts = Math.abs(n).toFixed(2).replace(/\.00$/, "").split(".");
+    return neg + parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (parts[1] ? "." + parts[1] : "") + ERP.cur;
+  };
+  ERP.toast = function (msg, bad) {
+    var t = document.getElementById("erp-toast");
+    if (!t) {
+      t = document.createElement("div");
+      t.id = "erp-toast"; t.setAttribute("role", "status"); t.setAttribute("aria-live", "polite");
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.className = "erp-toast" + (bad ? " bad" : "");
+    void t.offsetWidth;
+    t.classList.add("show");
+    clearTimeout(t._timer);
+    t._timer = setTimeout(function () { t.classList.remove("show"); }, bad ? 3200 : 1600);
+  };
+
+  /* Theme: Auto -> Light -> Dark */
+  (function () {
+    var btn = document.getElementById("theme-btn"), lbl = document.getElementById("theme-lbl");
+    if (!btn) return;
+    var names = { auto: "Auto", light: "Light", dark: "Dark" }, order = ["auto", "light", "dark"];
+    function get() { try { var t = localStorage.getItem("erp-theme"); return names[t] ? t : "auto"; } catch (e) { return "auto"; } }
+    function apply(t) {
+      if (t === "auto") document.documentElement.removeAttribute("data-theme");
+      else document.documentElement.setAttribute("data-theme", t);
+      try { if (t === "auto") localStorage.removeItem("erp-theme"); else localStorage.setItem("erp-theme", t); } catch (e) {}
+      lbl.textContent = names[t];
+      btn.title = "Theme: " + names[t] + " (click to change)";
+    }
+    lbl.textContent = names[get()];
+    btn.addEventListener("click", function () {
+      var next = order[(order.indexOf(get()) + 1) % order.length];
+      if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+        document.startViewTransition(function () { apply(next); });
+      else apply(next);
+    });
+  })();
+
+  /* Two-step confirm for destructive forms: <form data-confirm="1">.
+     First press turns the button red and says "Sure?"; a second press within 4 s submits. */
+  document.addEventListener("submit", function (e) {
+    var f = e.target, b = f.querySelector("button");
+    if (!f.dataset || !f.dataset.confirm || !b) return;
+    if (f.dataset.armed) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    f.dataset.armed = "1";
+    b.dataset.label = b.textContent;
+    b.textContent = "Sure?";
+    b.classList.add("warn");
+    setTimeout(function () {
+      delete f.dataset.armed;
+      b.textContent = b.dataset.label;
+      b.classList.remove("warn");
+    }, 4000);
+  }, true);
   </script>
   {% block scripts %}{% endblock %}
 </body>

@@ -2,38 +2,39 @@
 {% block title %}Accounts{% endblock %}
 {% block content %}
 <h1>Accounts</h1>
-<p class="muted small">Admin = full power. Cashier = sell, stock in, add new products, view everything.</p>
+<p class="lede">Admins can do everything. Cashiers can sell, add stock and add new products; everything else asks for the manager PIN.</p>
 
+<div class="table-wrap">
 <table class="inv accounts">
-  <tr><th class="w-accuser">Username</th><th class="w-accrole">Role</th><th class="w-accactive">Active</th><th class="w-acclast">Last login</th><th class="acts w-acacts">Actions</th></tr>
+  <thead><tr><th class="w-accuser">User</th><th class="w-accrole">Role</th><th class="w-accactive">Status</th><th class="w-acclast">Last login</th><th>Change</th></tr></thead>
+  <tbody>
   {% for u in users %}
     <tr>
       <td class="name"><strong>{{ u['username'] }}</strong>{% if u['id'] == me['id'] %} <span class="muted small">(you)</span>{% endif %}</td>
       <td><span class="badge {{ u['role'] }}">{{ u['role'] }}</span></td>
-      <td class="qty {{ 'bad' if not u['active'] }}">{{ 'yes' if u['active'] else 'disabled' }}</td>
-      <td class="muted small">{{ u['last_login'] or '-' }}</td>
+      <td class="{{ 'bad' if not u['active'] else '' }}">{{ 'Active' if u['active'] else 'Disabled' }}</td>
+      <td class="muted small">{{ u['last_login'] or 'Never' }}</td>
       <td class="acts"><div class="actcell">
-        <form method="post" action="{{ url_for('account_update', uid=u['id']) }}" class="inline actrow">
+        <form method="post" action="{{ url_for('account_update', uid=u['id']) }}" class="actrow">
 {{ csrf_field }}
-          <select name="role">
+          <select name="role" aria-label="Role for {{ u['username'] }}">
             {% for r in roles %}
             <option value="{{ r }}" {{ 'selected' if r == u['role'] }}>{{ r }}</option>
             {% endfor %}
           </select>
-          <button class="btn tiny ghost">Change role</button>
+          <button class="btn tiny ghost">Set role</button>
         </form>
-        <form method="post" action="{{ url_for('account_update', uid=u['id']) }}" class="inline actrow">
+        <form method="post" action="{{ url_for('account_update', uid=u['id']) }}" class="actrow">
 {{ csrf_field }}
-          <input name="password" type="password" placeholder="new password" autocomplete="new-password" minlength="{{ min_len }}">
+          <input name="password" type="password" placeholder="New password" aria-label="New password for {{ u['username'] }}" autocomplete="new-password" minlength="{{ min_len }}">
           <button class="btn tiny ghost">Reset password</button>
         </form>
         <div class="actrow">
-          <form method="post" action="{{ url_for('account_toggle', uid=u['id']) }}" class="inline">
+          <form method="post" action="{{ url_for('account_toggle', uid=u['id']) }}">
 {{ csrf_field }}
             <button class="btn tiny ghost">{{ 'Disable' if u['active'] else 'Enable' }}</button>
           </form>
-          <form method="post" action="{{ url_for('account_delete', uid=u['id']) }}" class="inline"
-                data-confirm="1">
+          <form method="post" action="{{ url_for('account_delete', uid=u['id']) }}" data-confirm="1">
 {{ csrf_field }}
             <button class="btn tiny danger">Delete</button>
           </form>
@@ -41,20 +42,22 @@
       </div></td>
     </tr>
   {% endfor %}
+  </tbody>
 </table>
+</div>
 
-<form method="post" action="{{ url_for('account_new') }}" class="form no-print newacct">
-  <h2>New account</h2>
+<h2>New account</h2>
+<form method="post" action="{{ url_for('account_new') }}" class="form panel no-print">
 {{ csrf_field }}
-  <label>Username<input name="username" required maxlength="32" autocomplete="off" placeholder="lowercase, e.g. bat"></label>
-  <label>Password<input name="password" type="password" required minlength="{{ min_len }}" autocomplete="new-password"></label>
+  <label>Username<input name="username" required maxlength="32" autocomplete="off" autocapitalize="none" placeholder="lowercase, e.g. bat"></label>
+  <label>Password <span class="hint">At least {{ min_len }} characters</span><input name="password" type="password" required minlength="{{ min_len }}" autocomplete="new-password"></label>
   <label>Role
     <select name="role">
       <option value="cashier" selected>cashier</option>
       <option value="admin">admin</option>
     </select>
   </label>
-  <button class="btn">Create account</button>
-  <p class="muted small">Passwords must be at least {{ min_len }} characters. There must always be at least one active admin.</p>
+  <div class="actions"><button class="btn">Create account</button></div>
+  <p class="muted small span" style="margin:0">There must always be at least one active admin.</p>
 </form>
 {% endblock %}

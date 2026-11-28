@@ -212,10 +212,10 @@ sid = int(r.headers["Location"].rsplit("/", 1)[1])
 row = q1("SELECT total, paid, change FROM sales WHERE id=?", (sid,))
 chk(tuple(row) == (102000.0, 102000.0, 0.0), "sale stores the surcharged total", tuple(row))
 rc = client().get(f"/sales/{sid}").get_data(as_text=True)
-chk("Customer surcharge" in rc and "100,000₮" in rc, "receipt: goods 100,000 + surcharge line")
+chk(">Surcharge<" in rc and "100,000₮" in rc, "receipt: goods 100,000 + surcharge line")
 run("UPDATE payment_methods SET commission_percent = 0, commission_mode = 'ABSORBED' WHERE key = 'card'")
 rc = client().get(f"/sales/{sid}").get_data(as_text=True)
-chk("Customer surcharge" in rc, "receipt keeps the surcharge after the rate is changed")
+chk(">Surcharge<" in rc, "receipt keeps the surcharge after the rate is changed")
 
 
 # ------------------------------------------------------------ foreign keys + purge guard

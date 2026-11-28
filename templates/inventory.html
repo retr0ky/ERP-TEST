@@ -3,127 +3,140 @@
 {% block mainclass %}wide{% endblock %}
 {% block content %}
 {% macro h(key, label, cls='') %}
-  <th class="sortable {{ cls }}{{ ' on' if sort == key }}">
+  <th class="sortable {{ cls }}{{ ' on' if sort == key }}"{% if sort == key %} aria-sort="{{ 'ascending' if sdir == 'asc' else 'descending' }}"{% endif %}>
     <a href="{{ url_for('inventory', tab=tab, q=q or None, cat=cat_id or None, low=low or None,
                          sort=key, sdir=('desc' if sort == key and sdir == 'asc' else 'asc')) }}">
-      {{ label }}{% if sort == key %}<span class="arr">{{ '▲' if sdir == 'asc' else '▼' }}</span>{% endif %}</a>
+      {{ label }}{% if sort == key %}<span class="arr" aria-hidden="true">{{ '▲' if sdir == 'asc' else '▼' }}</span>{% endif %}</a>
   </th>
 {% endmacro %}
 <div class="pagehead">
   <h1>Inventory</h1>
-  <a class="btn no-print" href="{{ url_for('product_new') }}">Add product</a>
+  <span class="spacer"></span>
+  {% if tab == 'sets' and is_admin %}<a class="btn no-print" href="{{ url_for('set_new') }}">New set</a>
+  {% elif tab != 'categories' %}<a class="btn no-print" href="{{ url_for('product_new') }}">Add product</a>{% endif %}
 </div>
 
-<div class="tabs no-print">
+<nav class="tabs no-print" aria-label="Inventory sections">
   <a class="tab {{ 'on' if tab == 'products' }}" href="{{ url_for('inventory', sort=sort, sdir=sdir) }}">Products</a>
-  <a class="tab {{ 'on' if tab == 'sets' }}" href="{{ url_for('inventory', tab='sets') }}">Set products</a>
+  <a class="tab {{ 'on' if tab == 'sets' }}" href="{{ url_for('inventory', tab='sets') }}">Sets</a>
   <a class="tab {{ 'on' if tab == 'categories' }}" href="{{ url_for('inventory', tab='categories') }}">Categories</a>
   <a class="tab {{ 'on' if tab == 'deleted' }}" href="{{ url_for('inventory', tab='deleted', sort=sort, sdir=sdir) }}">Deleted</a>
-</div>
+</nav>
 
 {% if tab == 'products' %}
-  <form method="get" class="invbar no-print">
+  <form method="get" class="toolbar no-print" role="search">
     <input type="hidden" name="tab" value="products">
-    <input id="inv-q" name="q" value="{{ q }}" placeholder="Search name, SKU, barcode or brand" autocomplete="off" spellcheck="false" autofocus>
-    <select name="cat">
+    <label class="search-field grow">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="inv-q" name="q" type="search" value="{{ q }}" placeholder="Search name, SKU, barcode or brand"
+             aria-label="Search products" autocomplete="off" spellcheck="false" autofocus>
+    </label>
+    <select name="cat" aria-label="Category">
       <option value="">All categories</option>
       {% for c in categories %}
         <option value="{{ c['id'] }}" {{ 'selected' if c['id'] == cat_id }}>{{ c['name'] }}</option>
       {% endfor %}
     </select>
-    <label class="radio"><input type="checkbox" name="low" value="1" {{ 'checked' if low in ('1','on','yes') }}> Low stock only</label>
-    <button class="btn ghost">Filter</button>
+    <label class="check"><input type="checkbox" name="low" value="1" {{ 'checked' if low in ('1','on','yes') }}> Low stock only</label>
+    <noscript><button class="btn ghost">Filter</button></noscript>
     <a class="btn ghost" id="inv-clear" href="{{ url_for('inventory') }}"
-       {% if not (q or cat_id or low in ('1','on','yes')) %}hidden{% endif %}>Clear</a>
+       {% if not (q or cat_id or low in ('1','on','yes')) %}hidden{% endif %}>Clear filters</a>
   </form>
 
   <div id="inv-results">
-    <table class="inv"{% if not products %} hidden{% endif %}>
-      <tr>
+    <div class="table-wrap" id="inv-table"{% if not products %} hidden{% endif %}>
+    <table class="inv">
+      <thead><tr>
         {{ h('name', 'Name', 'w-name') }}
         {{ h('category', 'Category', 'w-cat') }}
         {{ h('brand', 'Brand', 'w-brand opt') }}
         {{ h('cost', 'Cost', 'num w-cost') }}
-        {{ h('retail', 'Retail', 'num w-retail') }}
+        {{ h('retail', 'Price', 'num w-retail') }}
         {{ h('stock', 'Stock', 'num w-stock') }}
         {{ h('supplier', 'Supplier', 'w-sup') }}
-        <th class="acts">Actions</th>
-      </tr>
+        <th class="acts"><span hidden>Actions</span></th>
+      </tr></thead>
       <tbody id="inv-rows">
       {% include "_inv_rows.html" %}
       </tbody>
     </table>
-    <p class="muted small" id="inv-note"{% if not products %} hidden{% endif %}>{{ products | length }} product(s){% if low_count %} - {{ low_count }} at or under reorder level{% endif %}.</p>
-    <p class="muted" id="inv-empty"{% if products %} hidden{% endif %}>{% if q or cat_id or low in ('1','on','yes') %}No products match these filters.{% else %}No products yet - add your first one.{% endif %}</p>
-    <a class="btn" id="inv-add" href="{{ url_for('product_new') }}"{% if products %} hidden{% endif %}>Add product</a>
+    </div>
+    <p class="foot-note" id="inv-note"{% if not products %} hidden{% endif %}>{{ products | length }} product(s){% if low_count %} - {{ low_count }} at or under reorder level{% endif %}.</p>
+    <div class="empty" id="inv-empty-box"{% if products %} hidden{% endif %}>
+      <p id="inv-empty">{% if q or cat_id or low in ('1','on','yes') %}No products match these filters.{% else %}No products yet - add your first one.{% endif %}</p>
+      <p><a class="btn" id="inv-add" href="{{ url_for('product_new') }}">Add product</a></p>
+    </div>
   </div>
 {% elif tab == 'sets' %}
-  <div class="row no-print" style="margin:0 0 1rem">
-    {% if is_admin %}<a class="btn" href="{{ url_for('set_new') }}">Create set</a>{% endif %}
-    <p class="muted small">Sets are bundles. They show as quick-add buttons on the POS page and sell as one line while reducing component stock.</p>
-  </div>
+  <p class="lede">Sets are bundles sold as one line. Selling a set takes each part out of stock.</p>
   {% if sets %}
-    <table class="inv">
-      <tr><th class="w-setname">Name</th><th class="w-setcomps">Components</th><th class="num w-setprice">Price</th><th class="num w-setsell">Can sell</th><th class="acts w-setsacts">Actions</th></tr>
+    <div class="table-wrap">
+    <table class="inv sets">
+      <thead><tr><th class="w-setname">Set</th><th>Parts</th><th class="num w-setprice">Price</th><th class="num w-setsell">Can sell</th><th class="acts w-setsacts"><span hidden>Actions</span></th></tr></thead>
+      <tbody>
       {% for s in sets %}
         <tr>
           <td class="name"><strong>{{ s['name'] }}</strong>{% if s['description'] %}<div class="muted small">{{ s['description'] }}</div>{% endif %}</td>
           <td class="small setcomps">
             {% for c in s['components'] %}
-              <div>{{ c['name'] }}{% if c['per_set'] != 1 %} x{{ c['per_set'] }}{% endif %} <span class="muted">({{ c['stock'] }} stock)</span></div>
+              <div>{{ c['name'] }}{% if c['per_set'] != 1 %} × {{ c['per_set'] }}{% endif %} <span class="muted">· {{ c['stock'] }} in stock</span></div>
             {% endfor %}
           </td>
-          <td class="num">{{ s['unit_price'] | money }}{% if s['price'] is none %}<div class="muted small">component total</div>{% endif %}</td>
+          <td class="num">{{ s['unit_price'] | money }}{% if s['price'] is none %}<div class="muted small">parts total</div>{% endif %}</td>
           <td class="num qty {{ 'bad' if s['can_sell'] == 0 }}">{{ s['can_sell'] }}</td>
-          <td class="acts acts-sets"><div class="acts-grid g3">
-            <form method="post" action="{{ url_for('pos_add_set_items', sid=s['id']) }}" class="inline">
-{{ csrf_field }}
-              <button class="btn" title="Add set to POS cart" {% if s['can_sell'] == 0 %}disabled{% endif %}>+ POS</button>
-            </form>
+          <td class="acts"><div class="acts-grid">
             {% if is_admin %}
-            <a class="btn ghost" href="{{ url_for('set_edit', sid=s['id']) }}">Edit</a>
-            <form method="post" action="{{ url_for('set_delete', sid=s['id']) }}" class="inline"
-                  data-confirm="1">
+            <a class="btn tiny ghost" href="{{ url_for('set_edit', sid=s['id']) }}">Edit</a>
+            <form method="post" action="{{ url_for('set_delete', sid=s['id']) }}" data-confirm="1">
 {{ csrf_field }}
-              <button class="btn danger">Delete</button>
+              <button class="btn tiny danger">Delete</button>
             </form>
             {% endif %}
+            <form method="post" action="{{ url_for('pos_add_set_items', sid=s['id']) }}">
+{{ csrf_field }}
+              <button class="btn tiny ghost" title="Add to the current sale" {% if s['can_sell'] == 0 %}disabled{% endif %}>+ Cart</button>
+            </form>
           </div></td>
         </tr>
       {% endfor %}
+      </tbody>
     </table>
-    <p class="muted small">{{ sets | length }} active set(s).</p>
+    </div>
+    <p class="foot-note">{{ sets | length }} active set(s).</p>
   {% else %}
-    <p class="muted">No sets yet - create one and it appears as a quick-add option in POS.</p>
-    {% if is_admin %}<a class="btn" href="{{ url_for('set_new') }}">Create set</a>{% endif %}
+    <div class="empty">
+      <p>No sets yet. A set appears on the till as one button, e.g. a CPU + board combo.</p>
+      {% if is_admin %}<p><a class="btn" href="{{ url_for('set_new') }}">New set</a></p>{% endif %}
+    </div>
   {% endif %}
 {% elif tab == 'categories' %}
-  <form method="post" action="{{ url_for('category_add') }}" class="form no-print">
+  <form method="post" action="{{ url_for('category_add') }}" class="toolbar no-print">
 {{ csrf_field }}
-    <label>New category<input name="name" placeholder="e.g. PC parts" autofocus required></label>
-    <div class="row"><button class="btn">Add category</button></div>
+    <input name="name" class="grow" placeholder="New category, e.g. Monitors" aria-label="New category name" required>
+    <button class="btn">Add category</button>
   </form>
   {% if categories %}
+    <div class="table-wrap">
     <table class="inv cat">
-      <tr><th class="w-catname">Name</th><th class="num w-catcount">Products</th><th class="acts w-catdel">Actions</th></tr>
+      <thead><tr><th>Name</th><th class="num w-catcount">Products</th><th class="acts"><span hidden>Actions</span></th></tr></thead>
+      <tbody>
       {% for c in categories %}
         <tr>
           <td class="catname">
             {% if is_admin %}
-            <form method="post" action="{{ url_for('category_edit', cid=c['id']) }}" class="row inline">
+            <form method="post" action="{{ url_for('category_edit', cid=c['id']) }}">
 {{ csrf_field }}
-              <input name="name" value="{{ c['name'] }}" required>
-              <button class="btn tiny ghost">Save</button>
+              <input name="name" value="{{ c['name'] }}" aria-label="Category name" required>
+              <button class="btn tiny ghost">Rename</button>
             </form>
             {% else %}
             {{ c['name'] }}
             {% endif %}
           </td>
           <td class="num qty">{{ c['product_count'] }}</td>
-          <td class="acts one"><div class="acts-grid g1">
+          <td class="acts"><div class="acts-grid">
             {% if is_admin %}
-            <form method="post" action="{{ url_for('category_delete', cid=c['id']) }}" class="inline"
-                  data-confirm="1">
+            <form method="post" action="{{ url_for('category_delete', cid=c['id']) }}" data-confirm="1">
 {{ csrf_field }}
               <button class="btn tiny danger">Delete</button>
             </form>
@@ -131,41 +144,45 @@
           </div></td>
         </tr>
       {% endfor %}
+      </tbody>
     </table>
-    <p class="muted small">{{ categories | length }} category(s). They also appear as chips on the POS page.</p>
+    </div>
+    <p class="foot-note">{{ categories | length }} categories. Each one is a filter chip on the till.</p>
   {% else %}
-    <p class="muted">No categories yet - add one and it appears as a chip on the POS page.</p>
+    <div class="empty"><p>No categories yet. Add one above and it shows up as a filter chip on the till.</p></div>
   {% endif %}
 {% elif tab == 'deleted' %}
+  <p class="lede">Deleted products are hidden from the till and stock lists. Past sales keep them. Restore brings one back; purge removes it for good.</p>
   {% if products %}
+    <div class="table-wrap">
     <table class="inv">
-      <tr>
+      <thead><tr>
         {{ h('name', 'Name', 'w-name') }}
         {{ h('category', 'Category', 'w-cat') }}
         {{ h('brand', 'Brand', 'w-brand opt') }}
         {{ h('cost', 'Cost', 'num w-cost') }}
-        {{ h('retail', 'Retail', 'num w-retail') }}
+        {{ h('retail', 'Price', 'num w-retail') }}
         {{ h('stock', 'Stock', 'num w-stock') }}
         {{ h('supplier', 'Supplier', 'w-sup') }}
-        <th class="acts w-acts2">Actions</th>
-      </tr>
+        <th class="acts w-acts2"><span hidden>Actions</span></th>
+      </tr></thead>
+      <tbody>
       {% for p in products %}
         <tr>
           <td class="name" title="{{ p['name'] }}">{{ p['name'] }}</td>
-          <td class="muted">{{ p['category'] or '-' }}</td>
-          <td class="muted opt">{{ p['brand'] or '-' }}</td>
-          <td class="num">{{ p['cost'] | money }}</td>
+          <td class="muted">{{ p['category'] or '—' }}</td>
+          <td class="muted opt">{{ p['brand'] or '—' }}</td>
+          <td class="num muted">{{ p['cost'] | money }}</td>
           <td class="num">{{ p['price'] | money }}</td>
           <td class="num qty muted">{{ p['qty'] }}</td>
-          <td class="muted">{{ p['supplier'] or '-' }}</td>
-          <td class="acts two"><div class="acts-grid g2">
+          <td class="muted">{{ p['supplier'] or '—' }}</td>
+          <td class="acts"><div class="acts-grid">
             {% if is_admin %}
-            <form method="post" action="{{ url_for('product_restore', pid=p['id']) }}" class="inline">
+            <form method="post" action="{{ url_for('product_restore', pid=p['id']) }}">
 {{ csrf_field }}
-              <button class="btn tiny">Restore</button>
+              <button class="btn tiny ghost">Restore</button>
             </form>
-            <form method="post" action="{{ url_for('product_purge', pid=p['id']) }}" class="inline"
-                  data-confirm="1">
+            <form method="post" action="{{ url_for('product_purge', pid=p['id']) }}" data-confirm="1">
 {{ csrf_field }}
               <button class="btn tiny danger">Purge</button>
             </form>
@@ -173,92 +190,80 @@
           </div></td>
         </tr>
       {% endfor %}
+      </tbody>
     </table>
-    <p class="muted small">{{ products | length }} deleted product(s).</p>
+    </div>
+    <p class="foot-note">{{ products | length }} deleted product(s).</p>
   {% else %}
-    <p class="muted">Nothing deleted. Deleting a product hides it here so past sales stay intact.</p>
+    <div class="empty"><p>Nothing deleted.</p></div>
   {% endif %}
 {% endif %}
+{% endblock %}
 
-  <script>
-  (function () {
-    document.addEventListener('submit', function (e) {
-      const f = e.target, b = f.querySelector('button');
-      if (!f.dataset.confirm || !b) return;
-      if (f.dataset.armed) return;
-      e.preventDefault();
-      f.dataset.armed = '1';
-      b.dataset.label = b.textContent;
-      b.textContent = 'Sure?';
-      b.classList.add('warn');
-      setTimeout(function () {
-        delete f.dataset.armed;
-        b.textContent = b.dataset.label;
-        b.classList.remove('warn');
-      }, 4000);
-    }, true);
-  })();
+{% block scripts %}
+<script>
+/* Live filter: a small JSON call that swaps the table body only - no page reload,
+   no URL rewrite, no back-button noise. */
+(function () {
+  const input = document.getElementById('inv-q');
+  const body = document.getElementById('inv-rows');
+  if (!input || !body) return;
+  const form = input.closest('form');
+  const catSel = form && form.querySelector('select[name="cat"]');
+  const lowBox = form && form.querySelector('input[name="low"]');
+  const clearBtn = document.getElementById('inv-clear');
+  const table = document.getElementById('inv-table');
+  const note = document.getElementById('inv-note');
+  const emptyBox = document.getElementById('inv-empty-box');
+  const empty = document.getElementById('inv-empty');
+  const api = {{ url_for('inventory_search') | tojson }};
+  const sort = {{ sort | tojson }}, sdir = {{ sdir | tojson }};
+  const CSRF = {{ csrf_token | tojson }};
+  let timer = null, seq = 0, last = null;
 
-  /* Live filter, same shape as the POS search: a small JSON call that swaps the
-     table body only - no page reload, no URL rewrite, no back-button noise. */
-  (function () {
-    const input = document.getElementById('inv-q');
-    const body = document.getElementById('inv-rows');
-    if (!input || !body) return;
-    const form = input.closest('form');
-    const catSel = form && form.querySelector('select[name="cat"]');
-    const lowBox = form && form.querySelector('input[name="low"]');
-    const clearBtn = document.getElementById('inv-clear');
-    const table = body.closest('table');
-    const note = document.getElementById('inv-note');
-    const empty = document.getElementById('inv-empty');
-    const addBtn = document.getElementById('inv-add');
-    const api = {{ url_for('inventory_search') | tojson }};
-    const sort = {{ sort | tojson }}, sdir = {{ sdir | tojson }};
-    const CSRF = {{ csrf_token | tojson }};
-    let timer = null, seq = 0, last = null;
+  function query() {
+    const p = new URLSearchParams();
+    const q = input.value.trim();
+    if (q) p.set('q', q);
+    if (catSel && catSel.value) p.set('cat', catSel.value);
+    if (lowBox && lowBox.checked) p.set('low', '1');
+    p.set('sort', sort);
+    p.set('sdir', sdir);
+    return p;
+  }
 
-    function query() {
-      const p = new URLSearchParams();
-      const q = input.value.trim();
-      if (q) p.set('q', q);
-      if (catSel && catSel.value) p.set('cat', catSel.value);
-      if (lowBox && lowBox.checked) p.set('low', '1');
-      p.set('sort', sort);
-      p.set('sdir', sdir);
-      return p;
-    }
+  async function run() {
+    const p = query();
+    const qs = p.toString();
+    if (qs === last) return;
+    const mine = ++seq;
+    body.style.opacity = '.55';
+    try {
+      const r = await fetch(api + '?' + qs,
+                            { headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
+      if (!r.ok) return;
+      const data = await r.json();
+      if (mine !== seq) return;
+      last = qs;
+      body.innerHTML = data.rows;
+      table.hidden = !data.count;
+      note.hidden = !data.count;
+      note.textContent = data.note + '.';
+      emptyBox.hidden = !!data.count;
+      empty.textContent = data.empty;
+      if (clearBtn) clearBtn.hidden = !(p.get('q') || p.get('cat') || p.get('low'));
+    } catch (err) { /* leave whatever is on screen */ }
+    finally { if (mine === seq) body.style.opacity = ''; }
+  }
 
-    async function run() {
-      const p = query();
-      const qs = p.toString();
-      if (qs === last) return;
-      const mine = ++seq;
-      try {
-        const r = await fetch(api + '?' + qs,
-                              { headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
-        if (!r.ok) return;
-        const data = await r.json();
-        if (mine !== seq) return;
-        last = qs;
-        body.innerHTML = data.rows;
-        table.hidden = !data.count;
-        note.hidden = !data.count;
-        note.textContent = data.note + '.';
-        empty.hidden = !!data.count;
-        empty.textContent = data.empty;
-        if (addBtn) addBtn.hidden = !!data.count;
-        if (clearBtn) clearBtn.hidden = !(p.get('q') || p.get('cat') || p.get('low'));
-      } catch (err) { /* leave whatever is on screen */ }
-    }
-
-    input.addEventListener('input', function () {
-      clearTimeout(timer);
-      timer = setTimeout(run, 250);
-    });
-    if (catSel) catSel.addEventListener('change', run);
-    if (lowBox) lowBox.addEventListener('change', run);
-  })();
-  </script>
-
+  body.style.transition = 'opacity .15s';
+  form.addEventListener('submit', function (e) { e.preventDefault(); clearTimeout(timer); run(); });
+  input.addEventListener('input', function () {
+    clearTimeout(timer);
+    timer = setTimeout(run, 200);
+  });
+  if (catSel) catSel.addEventListener('change', run);
+  if (lowBox) lowBox.addEventListener('change', run);
+})();
+</script>
 {% endblock %}

@@ -2,19 +2,21 @@
 {% set p = p or {} %}
 {% set cat_id = (p['category_id'] or 0) | int %}
 {% set sup_id = (p['supplier_id'] or 0) | int %}
-{% block title %}{{ action }} product{% endblock %}
+{% set pid = request.view_args.get('pid') %}
+{% block title %}{{ 'Edit product' if pid else 'New product' }}{% endblock %}
 {% block content %}
-<h1>{{ action }} product</h1>
-<form method="post" class="form">
+<div class="pagehead">
+  <h1>{{ 'Edit product' if pid else 'New product' }}</h1>
+  {% if pid %}<span class="spacer"></span><a class="btn ghost" href="{{ url_for('product_adjust', pid=pid) }}">Adjust stock</a>{% endif %}
+</div>
+<form method="post" class="form panel">
 {{ csrf_field }}
-  <label>SKU<input name="sku" value="{{ p['sku'] or '' }}" placeholder="optional"></label>
-  <label>Name *<input name="name" value="{{ p['name'] or '' }}" required autofocus></label>
-  <label>Barcode<input name="barcode" value="{{ p['barcode'] or '' }}" placeholder="scan value or free-text slug like 120mmfan"></label>
+  <label class="wide">Name<input name="name" value="{{ p['name'] or '' }}" required autofocus></label>
   <label>Brand<input name="brand" value="{{ p['brand'] or '' }}"></label>
   <label>Model<input name="model" value="{{ p['model'] or '' }}"></label>
   <label>Category
     <select name="category_id">
-      <option value="">- none -</option>
+      <option value="">None</option>
       {% for c in categories %}
         <option value="{{ c['id'] }}" {{ 'selected' if c['id'] == cat_id }}>{{ c['name'] }}</option>
       {% endfor %}
@@ -22,21 +24,35 @@
   </label>
   <label>Supplier
     <select name="supplier_id">
-      <option value="">- none -</option>
+      <option value="">None</option>
       {% for s in suppliers %}
         <option value="{{ s['id'] }}" {{ 'selected' if s['id'] == sup_id }}>{{ s['name'] }}</option>
       {% endfor %}
     </select>
   </label>
-  <label>Cost<input name="cost" type="number" step="0.01" min="0" value="{{ p['cost'] or 0 }}"></label>
-  <label>Sell price<input name="price" type="number" step="0.01" min="0" value="{{ p['price'] or 0 }}"></label>
-  <label>Qty on hand<input name="qty" type="number" min="0" value="{{ p['qty'] or 0 }}"></label>
-  <label>Reorder level<input name="low_stock_at" type="number" min="0" value="{{ p['low_stock_at'] or 5 }}"></label>
-  <label>Specifications<textarea name="specifications" rows="3">{{ p['specifications'] or '' }}</textarea></label>
-  <div class="row">
-    <button class="btn">{{ action }}</button>
+  <label>SKU <span class="hint">Optional</span><input name="sku" value="{{ p['sku'] or '' }}"></label>
+  <label>Barcode <span class="hint">Scan it, or type a short code like 120mmfan</span><input name="barcode" value="{{ p['barcode'] or '' }}"></label>
+  <label>Cost ({{ CURRENCY }})<input name="cost" type="number" step="0.01" min="0" inputmode="decimal" value="{{ p['cost'] or 0 }}"></label>
+  <label>Price ({{ CURRENCY }})<input name="price" type="number" step="0.01" min="0" inputmode="decimal" value="{{ p['price'] or 0 }}"></label>
+  <label>In stock<input name="qty" type="number" min="0" inputmode="numeric" value="{{ p['qty'] or 0 }}"></label>
+  <label>Reorder at <span class="hint">Shows as low stock at or below this</span><input name="low_stock_at" type="number" min="0" inputmode="numeric" value="{{ p['low_stock_at'] or 5 }}"></label>
+  <label class="wide">Specifications<textarea name="specifications" rows="3">{{ p['specifications'] or '' }}</textarea></label>
+  <div class="actions">
+    <button class="btn">{{ 'Save changes' if pid else 'Add product' }}</button>
     <a class="btn ghost" href="{{ url_for('inventory') }}">Cancel</a>
   </div>
 </form>
 
+{% if pid and is_admin %}
+<div class="danger-zone">
+  <div class="t">
+    <h2>Delete this product</h2>
+    <p>It disappears from the till and the stock list. Past sales keep it, and you can restore it from Inventory → Deleted.</p>
+  </div>
+  <form method="post" action="{{ url_for('product_delete', pid=pid) }}" data-confirm="1">
+{{ csrf_field }}
+    <button class="btn danger">Delete product</button>
+  </form>
+</div>
+{% endif %}
 {% endblock %}

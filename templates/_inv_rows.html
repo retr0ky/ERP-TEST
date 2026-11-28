@@ -1,28 +1,25 @@
 {# Product table body - shared by /inventory and the /inventory/search fetch so the
-   live filter and the full page can never drift apart. #}
+   live filter and the full page can never drift apart.
+   Delete lives on the product's edit page, not here: a dense table is the wrong
+   place for a destructive button. #}
       {% for p in products %}
         <tr>
-          <td class="name" title="{{ p['name'] }}{% if p['model'] %} - {{ p['model'] }}{% endif %}">{{ p['name'] }}{% if p['model'] %} <span class="muted small">{{ p['model'] }}</span>{% endif %}</td>
-          <td class="muted">{{ p['category'] or '-' }}</td>
-          <td class="muted opt">{{ p['brand'] or '-' }}</td>
-          <td class="num">{{ p['cost'] | money }}</td>
+          <td class="name" title="{{ p['name'] }}{% if p['model'] %} - {{ p['model'] }}{% endif %}">
+            {%- if is_admin %}<a href="{{ url_for('product_edit', pid=p['id']) }}">{{ p['name'] }}</a>{% else %}{{ p['name'] }}{% endif -%}
+            {% if p['model'] %} <span class="muted small">{{ p['model'] }}</span>{% endif %}</td>
+          <td class="muted">{{ p['category'] or '—' }}</td>
+          <td class="muted opt">{{ p['brand'] or '—' }}</td>
+          <td class="num muted">{{ p['cost'] | money }}</td>
           <td class="num">{{ p['price'] | money }}</td>
-          <td class="num qty {{ 'bad' if p['qty'] == 0 }} {{ 'warn' if p['qty'] > 0 and p['qty'] <= p['low_stock_at'] }}">{{ p['qty'] }}</td>
-          <td class="muted">{{ p['supplier'] or '-' }}</td>
-          <td class="acts"><div class="acts-grid g4">
-            <form method="post" action="{{ url_for('pos_add', pid=p['id']) }}" class="inline">
-{{ csrf_field }}
-              <button class="btn tiny" title="Add to POS cart">+ POS</button>
-            </form>
+          <td class="num qty {{ 'bad' if p['qty'] <= 0 }} {{ 'warn' if p['qty'] > 0 and p['qty'] <= p['low_stock_at'] }}">{{ p['qty'] }}</td>
+          <td class="muted">{{ p['supplier'] or '—' }}</td>
+          <td class="acts"><div class="acts-grid">
             <a class="btn tiny ghost" href="{{ url_for('product_adjust', pid=p['id']) }}">Stock</a>
-            {% if is_admin %}
-            <a class="btn tiny ghost" href="{{ url_for('product_edit', pid=p['id']) }}">Edit</a>
-            <form method="post" action="{{ url_for('product_delete', pid=p['id']) }}" class="inline"
-                  data-confirm="1">
+            {% if is_admin %}<a class="btn tiny ghost" href="{{ url_for('product_edit', pid=p['id']) }}">Edit</a>{% endif %}
+            <form method="post" action="{{ url_for('pos_add', pid=p['id']) }}">
 {{ csrf_field }}
-              <button class="btn tiny danger">Delete</button>
+              <button class="btn tiny ghost" title="Add to the current sale and open the till">+ Cart</button>
             </form>
-            {% endif %}
           </div></td>
         </tr>
       {% endfor %}
