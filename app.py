@@ -7,6 +7,7 @@ Run:  python3 app.py          -> http://127.0.0.1:5000
 """
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -14,8 +15,11 @@ import sqlite3
 import time
 from pathlib import Path
 
-from flask import Flask, flash, g, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
+from flask import flash as flask_flash
 from werkzeug.security import check_password_hash, generate_password_hash
+
+from translations import MN, MN_PATTERNS
 
 BASE = Path(__file__).resolve().parent
 
@@ -62,12 +66,16 @@ def now_local():
     return datetime.now(SHOP_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def whole(value):
+    """Money is whole tögrög, stored as INTEGER. Half rounds up (12.5 -> 13), not to
+    even the way round() does, so a fee or VAT share is never a surprise."""
+    from decimal import Decimal, ROUND_HALF_UP
+    return int(Decimal(str(value or 0)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
 def money(value):
-    """1900000 -> '1,900,000₮' ; 1900000.5 -> '1,900,000.50₮'"""
-    value = value or 0
-    if abs(value - round(value)) < 1e-9:
-        return f"{int(round(value)):,}{CURRENCY}"
-    return f"{value:,.2f}{CURRENCY}"
+    """1900000 -> '1,900,000₮'"""
+    return f"{whole(value):,}{CURRENCY}"
 
 
 
@@ -87,6 +95,85 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; "
        "base-uri 'self'; object-src 'none'")
+
+
+# ------------------------------------------------------------------ language
+# English is the source text; translations.py maps it to Mongolian. Messages built with
+# values in them ("Sale SALE-00012 recorded - 25,000₮.") are matched against patterns,
+# so the code keeps writing plain English and only flash()/JSON errors/templates translate.
+LANGS = ("en", "mn")
+LANG_COOKIE = "erp-lang"
+
+
+def lang():
+    if not has_request_context():
+        return "en"
+    value = request.cookies.get(LANG_COOKIE)
+    return value if value in LANGS else "en"
+
+
+def _compile_patterns(table):
+    out = []
+    for english, mongolian in table.items():
+        parts = re.split(r"\{(\w+)\}", english)
+        rx = "".join(re.escape(x) if i % 2 == 0 else f"(?P<{x}>.+?)" for i, x in enumerate(parts))
+        fixed = sum(len(x) for x in parts[::2])
+        out.append((fixed, re.compile(rx + r"\Z", re.S), mongolian))
+    # most fixed text first, so "Refund everything ({amount})" wins over "Refund {ref}"
+    return [(rx, target) for _, rx, target in sorted(out, key=lambda t: -t[0])]
+
+
+MN_RX = _compile_patterns(MN_PATTERNS)
+
+
+def to_mn(text):
+    if text in MN:
+        return MN[text]
+    for rx, target in MN_RX:
+        m = rx.match(text)
+        if m:
+            # values that are themselves known words (a payment method, a role) translate too
+            return target.format(**{k: MN.get(v, v) for k, v in m.groupdict().items()})
+    if " | " in text:
+        return " | ".join(to_mn(part) for part in text.split(" | "))
+    return text
+
+
+def tr(text, **values):
+    """Translate for the current request. tr("{n} left", n=3) fills values after."""
+    if text is None:
+        return ""
+    text = str(text)
+    if lang() == "mn":
+        text = to_mn(text)
+    return text.format(**values) if values else text
+
+
+def flash(message, category="message"):
+    flask_flash(tr(message), category)
+
+
+@app.route("/lang/<code>")
+def set_lang(code):
+    resp = redirect(safe_next(request.args.get("next")) or url_for("pos"))
+    if code in LANGS:
+        resp.set_cookie(LANG_COOKIE, code, max_age=365 * 86400, samesite="Lax", secure=PUBLIC)
+    return resp
+
+
+@app.after_request
+def translate_json_error(resp):
+    """fetch() callers show data.error as is - translate it on the way out."""
+    if lang() != "en" and resp.is_json:
+        data = resp.get_json(silent=True)
+        if isinstance(data, dict) and isinstance(data.get("error"), str):
+            data["error"] = tr(data["error"])
+            resp.set_data(json.dumps(data))
+    return resp
+
+
+app.jinja_env.globals["_"] = tr
+app.jinja_env.filters["tr"] = tr
 
 
 @app.after_request
@@ -226,7 +313,7 @@ def safe_next(nxt):
 @app.before_request
 def login_gate():
     """Every page needs a logged-in account; only login/logout/static are public."""
-    if request.endpoint in ("login", "logout", "static"):
+    if request.endpoint in ("login", "logout", "static", "set_lang"):
         return None
     if current_user():
         return None
@@ -291,8 +378,8 @@ HELD_SCHEMA = 1        # bump when the held-cart blob layout changes; resume ref
 
 ADMIN_ONLY = {"product_edit", "product_delete", "product_purge", "product_restore",
               "category_edit", "category_delete", "set_new", "set_edit", "set_delete",
-              "sale_void", "accounts", "account_new", "account_update", "account_toggle",
-              "account_delete", "logs"}
+              "sale_void", "sale_refund", "accounts", "account_new", "account_update", "account_toggle",
+              "account_delete", "logs", "shop_settings"}
 
 @app.before_request
 def csrf_gate():
@@ -504,7 +591,8 @@ def security_globals():
                                    + session.get("csrf", "") + '">'),
             "is_admin": is_admin(),
             "me": current_user(),
-            "ADMIN_ON": bool(ADMIN_PASSWORD)}
+            "ADMIN_ON": bool(ADMIN_PASSWORD),
+            "LANG": lang()}
 
 app.jinja_env.globals["CURRENCY"] = CURRENCY
 app.jinja_env.globals["VAT_PERCENT"] = VAT_PERCENT
@@ -523,7 +611,7 @@ app.jinja_env.globals["asset_v"] = asset_v
 
 # Bump this whenever SCHEMA/migrations below change - it is what lets a hosted
 # database skip the whole migration crawl on boot (6.7s of round trips -> 2).
-SCHEMA_VERSION = "8"
+SCHEMA_VERSION = "10"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -534,8 +622,8 @@ CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sku TEXT UNIQUE,
     name TEXT NOT NULL,
-    cost REAL NOT NULL DEFAULT 0,
-    price REAL NOT NULL DEFAULT 0,
+    cost INTEGER NOT NULL DEFAULT 0,
+    price INTEGER NOT NULL DEFAULT 0,
     qty INTEGER NOT NULL DEFAULT 0,
     low_stock_at INTEGER NOT NULL DEFAULT 5,
     n_search TEXT NOT NULL DEFAULT '',
@@ -558,9 +646,9 @@ CREATE TABLE IF NOT EXISTS suppliers (
 CREATE TABLE IF NOT EXISTS sales (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ref TEXT NOT NULL UNIQUE,
-    total REAL NOT NULL,
-    paid REAL NOT NULL DEFAULT 0,
-    change REAL NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL,
+    paid INTEGER NOT NULL DEFAULT 0,
+    change INTEGER NOT NULL DEFAULT 0,
     item_count INTEGER NOT NULL,
     customer_phone TEXT,
     customer_note TEXT,
@@ -571,7 +659,7 @@ CREATE TABLE IF NOT EXISTS payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
     method TEXT NOT NULL,
-    amount REAL NOT NULL,
+    amount INTEGER NOT NULL,
     note TEXT,
     n_note TEXT NOT NULL DEFAULT ''
 );
@@ -580,9 +668,9 @@ CREATE TABLE IF NOT EXISTS sale_items (
     sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
     product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
     name TEXT NOT NULL,
-    price REAL NOT NULL,
+    price INTEGER NOT NULL,
     qty INTEGER NOT NULL,
-    line_total REAL NOT NULL,
+    line_total INTEGER NOT NULL,
     n_name TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS payment_methods (
@@ -606,7 +694,7 @@ CREATE TABLE IF NOT EXISTS sets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     description TEXT,
-    price REAL,
+    price INTEGER,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
@@ -640,18 +728,44 @@ CREATE TABLE IF NOT EXISTS login_throttle (
     started REAL NOT NULL DEFAULT 0,
     locked REAL NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS shifts (
+/* A refund hands money back for some (or all) of a sale's lines. The sale itself is
+   never edited except for its running refunded total, so the receipt stays the truth. */
+CREATE TABLE IF NOT EXISTS refunds (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    opened_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    closed_at TEXT,
-    opening_float REAL NOT NULL DEFAULT 0,
-    counted_cash REAL,
-    drops REAL NOT NULL DEFAULT 0,
-    note TEXT
+    sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+    amount INTEGER NOT NULL,
+    method TEXT NOT NULL,
+    restocked INTEGER NOT NULL DEFAULT 1,
+    reason TEXT,
+    actor TEXT,
+    created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS refund_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    refund_id INTEGER NOT NULL REFERENCES refunds(id) ON DELETE CASCADE,
+    sale_item_id INTEGER NOT NULL REFERENCES sale_items(id) ON DELETE CASCADE,
+    qty INTEGER NOT NULL,
+    amount INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_refunds_sale ON refunds(sale_id);
+CREATE INDEX IF NOT EXISTS idx_refund_items_line ON refund_items(sale_item_id);
 /* One permanent row: a stock guard that fails inserts id 1 a second time and
    aborts the whole checkout transaction instead of going negative. */
 CREATE TABLE IF NOT EXISTS stock_guards (id INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+-- what the warranty card says per line: serial typed at the counter, months if changed
+-- line_key: "i<sale_item_id>" for a product line, "i<sale_item_id>-p<product_id>" for a set part
+CREATE TABLE IF NOT EXISTS warranty_lines (
+    sale_id INTEGER NOT NULL,
+    line_key TEXT NOT NULL,
+    serial TEXT,
+    n_serial TEXT NOT NULL DEFAULT '',
+    months INTEGER,
+    PRIMARY KEY (sale_id, line_key)
+);
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
@@ -677,23 +791,28 @@ PRODUCT_COLUMNS = [
     ("n_search", "TEXT NOT NULL DEFAULT ''"),
     ("n_sku", "TEXT NOT NULL DEFAULT ''"),
     ("n_barcode", "TEXT NOT NULL DEFAULT ''"),
+    ("warranty_months", "INTEGER"),          # NULL = use the category's
+]
+CATEGORY_COLUMNS = [
+    ("warranty_months", "INTEGER"),          # NULL = use the shop default
 ]
 PAYMENT_COLUMNS = [
     ("commission_percent", "REAL NOT NULL DEFAULT 0"),
     ("commission_mode", "TEXT"),
-    ("commission_amount", "REAL NOT NULL DEFAULT 0"),
+    ("commission_amount", "INTEGER NOT NULL DEFAULT 0"),
     ("note", "TEXT"),
     ("n_note", "TEXT NOT NULL DEFAULT ''"),
 ]
 SALE_COLUMNS = [
-    ("vat_amount", "REAL NOT NULL DEFAULT 0"),
+    ("vat_amount", "INTEGER NOT NULL DEFAULT 0"),
     ("customer_phone", "TEXT"),
     ("customer_note", "TEXT"),
-    ("paid", "REAL NOT NULL DEFAULT 0"),
-    ("change", "REAL NOT NULL DEFAULT 0"),
+    ("paid", "INTEGER NOT NULL DEFAULT 0"),
+    ("change", "INTEGER NOT NULL DEFAULT 0"),
     ("n_search", "TEXT NOT NULL DEFAULT ''"),
     ("voided_at", "TEXT"),
     ("voided_by", "TEXT"),
+    ("refunded", "INTEGER NOT NULL DEFAULT 0"),
 ]
 SALE_ITEM_COLUMNS = [
     ("set_id", "INTEGER REFERENCES sets(id) ON DELETE SET NULL"),
@@ -976,6 +1095,82 @@ def backfill_search(conn):
         conn.execute("UPDATE payments SET n_note=? WHERE id=?", (norm(r["note"]), r["id"]))
 
 
+MONEY_COLUMNS = {
+    "products": ("cost", "price"),
+    "sets": ("price",),
+    "sales": ("total", "paid", "change", "vat_amount"),
+    "sale_items": ("price", "line_total"),
+    "payments": ("amount", "commission_amount"),
+}
+
+
+def money_tables_left(conn):
+    """Tables whose money columns are still declared REAL (built before schema 9)."""
+    left = []
+    for table, cols in MONEY_COLUMNS.items():
+        types = {r[1]: (r[2] or "").upper() for r in conn.execute(f"PRAGMA table_info({ident(table)})")}
+        if any(types.get(c) == "REAL" for c in cols):
+            left.append(table)
+    return left
+
+
+def migrate_money_to_integer(conn):
+    """Rebuild every money table so amounts are INTEGER (whole tögrög).
+
+    A REAL column turns even 1900000 into 1900000.0, so changing the declared type is
+    the only real fix, and SQLite can only do that by copying the table. Foreign keys
+    must be OFF while a parent table is dropped, or the drop would cascade-delete its
+    children - so if the backend will not switch them off, nothing is touched.
+    Returns True when every money column is INTEGER afterwards."""
+    left = money_tables_left(conn)
+    if not left:
+        return True
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    if conn.execute("PRAGMA foreign_keys").fetchone()[0]:
+        app.logger.error("money migration skipped: foreign keys could not be switched off")
+        conn.execute("PRAGMA foreign_keys = ON")
+        return False
+    try:
+        conn.execute("BEGIN")
+        for table in left:
+            cols = MONEY_COLUMNS[table]
+            create = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+                                  (table,)).fetchone()[0]
+            indexes = [r[0] for r in conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL",
+                (table,)).fetchall()]
+            new = f"{table}__int"
+            sql = re.sub(r"^CREATE TABLE (IF NOT EXISTS )?\"?\w+\"?", f"CREATE TABLE {new}", create.strip())
+            for c in cols:
+                sql = re.sub(rf"(\b{c}\b\s+)REAL\b", r"\1INTEGER", sql)
+            conn.execute(f"DROP TABLE IF EXISTS {new}")
+            conn.execute(sql)
+            names = [r[1] for r in conn.execute(f"PRAGMA table_info({ident(table)})")]
+            pick = ", ".join(f"CAST(ROUND({ident(n)}) AS INTEGER)" if n in cols else ident(n)
+                             for n in names)
+            conn.execute(f"INSERT INTO {new} ({', '.join(ident(n) for n in names)}) "
+                         f"SELECT {pick} FROM {ident(table)}")
+            before = conn.execute(f"SELECT COUNT(*) FROM {ident(table)}").fetchone()[0]
+            after = conn.execute(f"SELECT COUNT(*) FROM {new}").fetchone()[0]
+            if before != after:
+                raise RuntimeError(f"{table}: copied {after} of {before} rows")
+            conn.execute(f"DROP TABLE {ident(table)}")
+            conn.execute(f"ALTER TABLE {new} RENAME TO {ident(table)}")
+            for ix in indexes:
+                conn.execute(ix)
+        broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if broken:
+            raise RuntimeError(f"foreign key check failed after money migration: {broken[:3]}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+    return not money_tables_left(conn)
+
+
 def init_db(conn=None):
     """Create/upgrade the schema on Turso (or on any connection you hand it)."""
     own = conn is None
@@ -991,6 +1186,7 @@ def init_db(conn=None):
     conn.executescript(SCHEMA)
     conn.execute("INSERT OR IGNORE INTO stock_guards (id) VALUES (1)")
     add_columns(conn, "products", PRODUCT_COLUMNS)
+    add_columns(conn, "categories", CATEGORY_COLUMNS)
     add_columns(conn, "payments", PAYMENT_COLUMNS)
     add_columns(conn, "sale_items", SALE_ITEM_COLUMNS)
 
@@ -1019,6 +1215,16 @@ def init_db(conn=None):
                  f" WHERE key NOT IN ({keys}) AND requires_note <> 0")
     seed_users(conn)
     backfill_search(conn)
+    # shifts were never used; drop the table only while it is still empty
+    has_shifts = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shifts'").fetchone()
+    if has_shifts and not conn.execute("SELECT COUNT(*) FROM shifts").fetchone()[0]:
+        conn.execute("DROP TABLE shifts")
+    conn.commit()
+    if not migrate_money_to_integer(conn):
+        # leave the version unset so the next boot tries again; REAL still works meanwhile
+        if own:
+            conn.close()
+        return
     conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?)"
                  " ON CONFLICT(key) DO UPDATE SET value = excluded.value", (SCHEMA_VERSION,))
     conn.commit()
@@ -1043,30 +1249,30 @@ def payment_map():
 
 def surcharge_of(pm, amount):
     if pm is None or not pm.get("commission_percent"):
-        return 0.0
+        return 0
     if pm.get("commission_mode") != "SURCHARGE":
-        return 0.0
-    return round(amount * pm["commission_percent"] / 100.0, 2)
+        return 0
+    return whole(amount * pm["commission_percent"] / 100.0)
 
 
 def absorbed_of(pm, amount):
     if pm is None or not pm.get("commission_percent"):
-        return 0.0
+        return 0
     if pm.get("commission_mode") != "ABSORBED":
-        return 0.0
-    return round(amount * pm["commission_percent"] / 100.0, 2)
+        return 0
+    return whole(amount * pm["commission_percent"] / 100.0)
 
 
 def vat_of(goods_total):
     if not session.get("vat"):
-        return 0.0
-    return round(goods_total * VAT_PERCENT / 100.0, 2)
+        return 0
+    return whole(goods_total * VAT_PERCENT / 100.0)
 
 
 def surcharge_total(pays):
     """Fees the customer pays on top for SURCHARGE methods (e.g. card +2%)."""
     pm = payment_map()
-    return round(sum(surcharge_of(pm.get(p["method"]), p["amount"]) for p in pays), 2)
+    return whole(sum(surcharge_of(pm.get(p["method"]), p["amount"]) for p in pays))
 
 
 def pay_totals(conn, pays, goods_total):
@@ -1075,8 +1281,8 @@ def pay_totals(conn, pays, goods_total):
     and the balance (what is still owed for the goods) does not move."""
     vat = vat_of(goods_total)
     fee = surcharge_total(pays)
-    total = round(goods_total + vat + fee, 2)
-    paid = round(sum(p["amount"] for p in pays) + fee, 2)
+    total = whole(goods_total + vat + fee)
+    paid = whole(sum(p["amount"] for p in pays) + fee)
     return total, paid, vat
 
 
@@ -1148,8 +1354,9 @@ def product_rows(q, cat_id, low, sort, sdir):
             where += f" AND {clause}"
             args += extra
     if cat_id is not None:
-        where += " AND p.category_id = ?"
-        args.append(cat_id)
+        extra_sql, extra = category_filter(cat_id)
+        where += extra_sql
+        args += extra
 
     sql = """SELECT p.*, c.name AS category, s.name AS supplier
              FROM products p
@@ -1170,25 +1377,14 @@ def inventory():
     categories = category_rows()
 
     if tab == "sets":
-        rows = []
-        for s in d.execute("""SELECT s.*, COUNT(sp.id) AS component_count
-                             FROM sets s
-                             LEFT JOIN set_products sp ON sp.set_id = s.id
-                             WHERE s.active = 1 GROUP BY s.id ORDER BY s.name""").fetchall():
-            s = dict(s)
-            comps = set_components(d, s["id"])
-            s["components"] = comps
-            s["unit_price"], s["base_price"] = set_price_of(s, comps)
-            max_sets = 9999
-            for c in comps:
-                max_sets = min(max_sets, c["stock"] // max(c["per_set"], 1))
-            s["missing"] = missing_set_components(d, s["id"])
-            s["can_sell"] = 0 if s["missing"] or not comps else max(0, max_sets)
-            rows.append(s)
+        rows = set_catalog(need={})          # stock as it stands, ignoring this till's cart
+        for s in rows:
+            s["can_sell"] = 0 if not s["components"] else s["available"]
         return render_template("inventory.html", tab="sets", sets=rows, sort=sort, sdir=sdir)
 
     if tab == "categories":
-        return render_template("inventory.html", tab=tab, categories=categories, sort=sort, sdir=sdir)
+        return render_template("inventory.html", tab=tab, categories=categories, sort=sort, sdir=sdir,
+                               shop_default_months=shop()["warranty_default"])
 
     if tab == "deleted":
         rows = [dict(r) for r in d.execute("""SELECT p.*, c.name AS category, s.name AS supplier
@@ -1222,10 +1418,10 @@ def inventory_search():
     return jsonify(
         rows=render_template("_inv_rows.html", products=rows),
         count=len(rows),
-        note=f"{len(rows)} product(s)"
-             + (f" - {low_count} at or under reorder level" if low_count else ""),
-        empty=("No products match these filters." if filtered
-               else "No products yet - add your first one."),
+        note=tr("{n} product(s)", n=len(rows))
+             + (tr(" - {n} at or under reorder level", n=low_count) if low_count else ""),
+        empty=tr("No products match these filters." if filtered
+                 else "No products yet - add your first one."),
     )
 
 
@@ -1248,9 +1444,11 @@ def product_form_errors(form):
     except ValueError:
         qty = low = None
     if cost is None or price is None or qty is None or low is None:
-        return "Cost and price must be amounts (up to 2 decimals), quantities whole numbers."
+        return "Cost and price must be whole amounts, quantities whole numbers."
     if qty < 0 or low < 0:
         return "Values cannot be negative."
+    if (form.get("warranty_months") or "").strip() and months_of(form.get("warranty_months")) is None:
+        return "Warranty must be 0 to 120 months, or empty to use the category's."
     return None
 
 
@@ -1290,6 +1488,8 @@ def product_new():
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)""",
                 (*values, *product_stamp(values[0], values[1], values[6], values[7]), now_local()))
             new_id = cur.lastrowid
+            db().execute("UPDATE products SET warranty_months = ? WHERE id = ?",
+                         (months_of(request.form.get("warranty_months")), new_id))
             if values[4]:
                 # the opening stock is a stock move like any other
                 db().execute("""INSERT INTO inventory_logs
@@ -1332,6 +1532,8 @@ def product_edit(pid):
                        n_search=?, n_sku=?, n_barcode=?
                    WHERE id=?""",
                 (*values, *product_stamp(values[0], values[1], values[6], values[7]), pid))
+            db().execute("UPDATE products SET warranty_months = ? WHERE id = ?",
+                         (months_of(request.form.get("warranty_months")), pid))
             db().commit()
         except sqlite3.IntegrityError:
             db().rollback()
@@ -1421,13 +1623,16 @@ def product_purge(pid):
 # --------------------------------------------------- categories inside inventory
 @app.route("/inventory/categories/add", methods=["POST"])
 def category_add():
+    if bad_months(request.form.get("warranty_months")):
+        flash("Warranty must be 0 to 120 months, or empty to use the shop default.", "error")
+        return redirect(url_for("inventory", tab="categories"))
     name = (request.form.get("name") or "").strip()
     if not name:
         flash("Category name is required.", "error")
     else:
         try:
-            db().execute("INSERT INTO categories (name, created_at) VALUES (?, ?)",
-                         (name, now_local()))
+            db().execute("INSERT INTO categories (name, warranty_months, created_at) VALUES (?, ?, ?)",
+                         (name, months_of(request.form.get("warranty_months")), now_local()))
             db().commit()
             flash("Category added.", "ok")
         except sqlite3.IntegrityError:
@@ -1438,14 +1643,18 @@ def category_add():
 
 @app.route("/inventory/categories/<int:cid>/edit", methods=["POST"])
 def category_edit(cid):
+    if bad_months(request.form.get("warranty_months")):
+        flash("Warranty must be 0 to 120 months, or empty to use the shop default.", "error")
+        return redirect(url_for("inventory", tab="categories"))
     name = (request.form.get("name") or "").strip()
     if not name:
         flash("Category name is required.", "error")
     else:
         try:
-            db().execute("UPDATE categories SET name = ? WHERE id = ?", (name, cid))
+            db().execute("UPDATE categories SET name = ?, warranty_months = ? WHERE id = ?",
+                         (name, months_of(request.form.get("warranty_months")), cid))
             db().commit()
-            flash("Category renamed.", "ok")
+            flash("Category saved.", "ok")
         except sqlite3.IntegrityError:
             db().rollback()
             flash("That category already exists.", "error")
@@ -1514,10 +1723,13 @@ def set_new():
         return render_set_form(None, active_products(), url_for("set_new"), "Create set")
     name = (request.form.get("name") or "").strip()
     desc = (request.form.get("description") or "").strip()
-    price = parse_amount(request.form.get("price"))
+    price_raw = (request.form.get("price") or "").strip()
+    price = parse_amount(price_raw) if price_raw else None
     comps = parse_set_components(request.form)
     err = None
-    if not name:
+    if price_raw and price is None:
+        err = "Set price must be a whole amount, or empty for the parts total."
+    elif not name:
         err = "Set name is required."
     elif price is not None and price < 0:
         err = "Set price cannot be negative."
@@ -1561,10 +1773,13 @@ def set_edit(sid):
         return render_set_form(s, active_products(), url_for("set_edit", sid=sid), "Save set")
     name = (request.form.get("name") or s["name"]).strip()
     desc = (request.form.get("description") or "").strip()
-    price = parse_amount(request.form.get("price"))
+    price_raw = (request.form.get("price") or "").strip()
+    price = parse_amount(price_raw) if price_raw else None
     comps = parse_set_components(request.form)
     err = None
-    if not name:
+    if price_raw and price is None:
+        err = "Set price must be a whole amount, or empty for the parts total."
+    elif not name:
         err = "Set name is required."
     elif price is not None and price < 0:
         err = "Set price cannot be negative."
@@ -1593,8 +1808,10 @@ def set_edit(sid):
 @app.route("/inventory/sets/<int:sid>/delete", methods=["POST"])
 def set_delete(sid):
     conn = db()
-    conn.execute("DELETE FROM set_products WHERE set_id = ?", (sid,))
-    conn.execute("DELETE FROM sets WHERE id = ?", (sid,))
+    # Retired, not erased: past sales (and refunds of them) still need the set's parts.
+    # The name is freed up so a new set can take it.
+    conn.execute("UPDATE sets SET active = 0, name = name || ' (deleted #' || id || ')'"
+                 " WHERE id = ? AND active = 1", (sid,))
     conn.commit()
     flash("Set deleted.", "ok")
     return redirect(url_for("inventory", tab="sets"))
@@ -1636,7 +1853,7 @@ def cart_context():
     d = db()
     entries, goods_total = cart_entries()
     cart_sets, set_total = set_entries()
-    goods_total = round(goods_total + set_total, 2)
+    goods_total = whole(goods_total + set_total)
     pays = payment_lines()
     total, paid, vat = pay_totals(d, pays, goods_total)
     held = d.execute("SELECT * FROM held_carts ORDER BY id DESC").fetchall()
@@ -1703,7 +1920,7 @@ def cart_entries():
     if clean != cart:
         session["cart"] = clean
     entries.sort(key=lambda e: e[0]["name"])
-    total = round(sum(p["price"] * q for p, q in entries), 2)
+    total = whole(sum(p["price"] * q for p, q in entries))
     return entries, total
 
 
@@ -1731,23 +1948,23 @@ def missing_set_components(conn, sid):
 
 
 def set_price_of(s, comps):
-    base = round(sum(c["price"] * c["per_set"] for c in comps), 2)
+    base = whole(sum(c["price"] * c["per_set"] for c in comps))
     if s.get("price") is not None:
-        return round(float(s["price"]), 2), base
+        return whole(s["price"]), base
     return base, base
 
 
 def set_entries():
     conn = db()
     out = []
-    total = 0.0
+    total = 0
     wanted = {}
     for sid, qty in list(session.get("sets", {}).items()):
         sid_i, qty_i = to_int(sid), to_int(qty)
         if sid_i is not None and qty_i is not None and qty_i > 0:
             wanted[sid_i] = qty_i
     if not wanted:
-        return out, 0.0
+        return out, 0
     # two round trips for every set in the cart instead of two per set
     marks = ",".join("?" for _ in wanted)
     found = {r["id"]: r for r in conn.execute(
@@ -1772,7 +1989,7 @@ def set_entries():
         out.append((s, qty))
         total += s["unit_price"] * qty
     out.sort(key=lambda e: e[0]["name"])
-    return out, round(total, 2)
+    return out, whole(total)
 
 
 def cart_requirements(product_entries=None, cart_sets=None):
@@ -1813,22 +2030,25 @@ def cart_goods_total(product_entries=None, cart_sets=None):
     if product_entries is None:
         product_entries, prod_total = cart_entries()
     else:
-        prod_total = round(sum(p["price"] * q for p, q in product_entries), 2)
+        prod_total = whole(sum(p["price"] * q for p, q in product_entries))
     if cart_sets is None:
         cart_sets, set_total = set_entries()
     else:
-        set_total = round(sum(s["unit_price"] * q for s, q in cart_sets), 2)
-    return round(prod_total + set_total, 2)
+        set_total = whole(sum(s["unit_price"] * q for s, q in cart_sets))
+    return whole(prod_total + set_total)
 
 
-def set_catalog(q="", cat_id=None):
+def set_catalog(q="", cat_id=None, need=None):
+    """Active sets with their parts, price and how many can still be sold. `need` is what
+    the cart already takes from stock; pass it in when the caller has it (saves 4 queries)."""
     conn = db()
-    products = [dict(r) for r in conn.execute(
-        "SELECT id, name FROM products WHERE active = 1 ORDER BY name").fetchall()]
     sets = [dict(r) for r in conn.execute(
         """SELECT s.* FROM sets s WHERE s.active = 1 ORDER BY s.name""").fetchall()]
+    if not sets:
+        return []
     wanted = query_words(q)
-    need, _, _, _ = cart_requirements()      # once, not once per set
+    if need is None:
+        need, _, _, _ = cart_requirements()
     # Two queries for every set instead of two queries per set.
     comps_by_set, missing_by_set = {}, {}
     for r in conn.execute("""SELECT sp.set_id, p.id, p.name, p.price, p.qty AS stock,
@@ -1867,7 +2087,7 @@ def set_catalog(q="", cat_id=None):
                         if c["stock"] - need.get(c["id"], 0) < c["per_set"]] + missing,
                  missing=missing)
         out.append(s)
-    return out, products
+    return out
 
 
 def add_set_to_cart(sid, qty=1):
@@ -1892,55 +2112,71 @@ def payment_lines():
     return session.get("payments", [])
 
 
+def pos_cat_arg():
+    """('sets', None) for the sets shelf, (None, id) for a category - 0 means 'no category' -
+    and (None, None) for the landing page."""
+    raw = (request.args.get("cat") or "").strip()
+    if raw == "sets":
+        return "sets", None
+    return None, to_int(raw)
+
+
+def category_filter(cat_id):
+    if cat_id == 0:
+        return " AND p.category_id IS NULL", []
+    return " AND p.category_id = ?", [cat_id]
+
+
 @app.route("/")
 @app.route("/pos")
 def pos():
     q = request.args.get("q", "").strip()
-    cat_id = to_int(request.args.get("cat"))
+    shelf, cat_id = pos_cat_arg()
+    home = not q and cat_id is None and shelf is None
     d = db()
-    sql = """SELECT p.*, c.name AS category FROM products p
-             LEFT JOIN categories c ON c.id = p.category_id
-             WHERE p.active = 1"""
-    args = []
-    if q:
-        clause, extra = all_words(product_columns(), q)
-        if clause:
-            sql += f" AND {clause}"
+    products = []
+    if not home and shelf is None:
+        # The landing page shows categories only, so it never pulls the whole catalogue.
+        sql = """SELECT p.*, c.name AS category FROM products p
+                 LEFT JOIN categories c ON c.id = p.category_id
+                 WHERE p.active = 1"""
+        args = []
+        if q:
+            clause, extra = all_words(product_columns(), q)
+            if clause:
+                sql += f" AND {clause}"
+                args += extra
+        if cat_id is not None:
+            extra_sql, extra = category_filter(cat_id)
+            sql += extra_sql
             args += extra
-    if cat_id is not None:
-        sql += " AND p.category_id = ?"
-        args.append(cat_id)
-    sql += " ORDER BY (p.qty <= 0), p.name"
-    products = d.execute(sql, args).fetchall()
+        sql += " ORDER BY (p.qty <= 0), p.name"
+        products = d.execute(sql, args).fetchall()
 
-    sold_out = d.execute("""SELECT p.name FROM products p
-                            WHERE p.active = 1 AND p.qty <= 0 ORDER BY p.name""").fetchall()
-    chips = d.execute("""SELECT c.id, c.name,
-                         COALESCE((SELECT SUM(p.qty) FROM products p
-                                   WHERE p.active = 1 AND p.category_id = c.id), 0) AS stock
-                         FROM categories c ORDER BY c.name""").fetchall()
+    chips = [dict(r) for r in d.execute(
+        """SELECT c.id, c.name, COUNT(p.id) AS n, COALESCE(SUM(p.qty), 0) AS stock
+           FROM categories c LEFT JOIN products p ON p.category_id = c.id AND p.active = 1
+           GROUP BY c.id ORDER BY c.name""").fetchall()]
+    loose = d.execute("""SELECT COUNT(*) AS n, COALESCE(SUM(qty), 0) AS stock FROM products
+                         WHERE active = 1 AND category_id IS NULL""").fetchone()
+    if loose["n"]:
+        chips.append({"id": 0, "name": "No category", "n": loose["n"], "stock": loose["stock"]})
 
     entries, goods_total = cart_entries()
     cart_sets, set_total = set_entries()
-    goods_total = round(goods_total + set_total, 2)
+    goods_total = whole(goods_total + set_total)
     pays = payment_lines()
     total, paid, vat = pay_totals(d, pays, goods_total)
     held = d.execute("SELECT * FROM held_carts ORDER BY id DESC").fetchall()
-    sets_for_pos, _ = set_catalog(q, cat_id)
-    _, cart_errors, _, shortages = cart_requirements(entries, cart_sets)
+    need, cart_errors, _, shortages = cart_requirements(entries, cart_sets)
+    sets_for_pos = set_catalog(q, None, need)
     short_by_id = {s["id"]: s for s in shortages}
-    browse = request.args.get("browse") == "1"
-    browse_title = "All products"
-    if cat_id is not None:
-        crow = d.execute("SELECT name FROM categories WHERE id = ?", (cat_id,)).fetchone()
-        browse_title = crow["name"] if crow else "All products"
+    cat_name = next((c["name"] for c in chips if c["id"] == cat_id), "Products")
     return render_template("pos.html", products=products, cart=entries, total=total,
                            goods_total=goods_total, vat=vat, sets=sets_for_pos,
                            cart_sets=cart_sets, short=short_by_id,
-                           cart_errors=cart_errors, browse=browse,
-                           browse_title=browse_title, browse_products=products,
-                           browse_sets=sets_for_pos,
-                           sold_out=[r["name"] for r in sold_out], q=q, cat=cat_id,
+                           cart_errors=cart_errors, home=home, shelf=shelf,
+                           cat_name="Sets" if shelf else cat_name, q=q, cat=cat_id,
                            pays=pays, paid=paid, balance=max(total - paid, 0),
                            change=max(paid - total, 0), categories=chips, held=held,
                            customer=customer_data(), surcharge=surcharge_total(pays),
@@ -1971,8 +2207,9 @@ def pos_search():
             sql += f" AND {clause}"
             args += extra
     if cat_id is not None:
-        sql += " AND p.category_id = ?"
-        args.append(cat_id)
+        extra_sql, extra = category_filter(cat_id)
+        sql += extra_sql
+        args += extra
     lim = min(max(to_int(request.args.get("limit")) or 8, 1), 200)
     sql += " ORDER BY (p.qty <= 0), p.name LIMIT ?"
     args.append(lim)
@@ -1980,7 +2217,7 @@ def pos_search():
     for r in db().execute(sql, args).fetchall():
         out.append({
             "id": r["id"], "name": r["name"], "price": money(r["price"]),
-            "price_num": float(r["price"]), "amount": float(r["price"]), "qty": r["qty"],
+            "price_num": whole(r["price"]), "amount": whole(r["price"]), "qty": r["qty"],
             "code": r["barcode"] or r["sku"], "category": r["category"] or "",
             "low": r["low_stock_at"],
         })
@@ -2164,12 +2401,28 @@ def pos_hold_resume(hid):
     except (TypeError, ValueError):
         data = {}
     if not isinstance(data, dict) or data.get("v", HELD_SCHEMA) != HELD_SCHEMA:
-        # A blob from another build is left where it is rather than half-merged.
         version = data.get("v", "unset") if isinstance(data, dict) else "unreadable"
         flash(f"Held cart '{row['label']}' was written by an older version "
               f"(v{version}) - delete it and rebuild the cart.", "error")
         return pos_redirect()
-    cart = session.get("cart", {})
+    # Claim it first: if another till resumed it a moment ago, this one gets nothing.
+    claimed = db().execute("DELETE FROM held_carts WHERE id = ?", (hid,))
+    db().commit()
+    if not claimed.rowcount:
+        flash("Held cart not found.", "error")
+        return pos_redirect()
+    # Resuming swaps carts rather than merging them: whatever is on the till now is
+    # held under its own name first, so nothing the cashier rang up is lost.
+    swapped = None
+    if session.get("cart") or session.get("sets") or payment_lines():
+        swapped = tr("Previous cart")
+        db().execute("INSERT INTO held_carts (label, data, created_at) VALUES (?, ?, ?)",
+                     (swapped, json.dumps({"v": HELD_SCHEMA, "cart": session.get("cart", {}),
+                                           "sets": session.get("sets", {}), "payments": payment_lines()}),
+                      now_local()))
+        db().commit()
+    session["payments"] = []
+    cart = {}
     cart_blob = data.get("cart") if isinstance(data.get("cart"), dict) else {}
     sets_blob = data.get("sets") if isinstance(data.get("sets"), dict) else {}
     for pid, qty in cart_blob.items():
@@ -2177,7 +2430,7 @@ def pos_hold_resume(hid):
         if pid_i is None or not qty_i:
             continue
         cart[str(pid_i)] = min(cart.get(str(pid_i), 0) + qty_i, MAX_QTY_PER_LINE)
-    cart_sets = session.get("sets", {})
+    cart_sets = {}
     for sid, qty in sets_blob.items():
         sid_i, qty_i = to_int(sid), to_int(qty)
         if sid_i is None or not qty_i:
@@ -2193,16 +2446,19 @@ def pos_hold_resume(hid):
         if not isinstance(pay, dict) or pay.get("method") not in methods:
             continue
         try:
-            amount = round(float(pay.get("amount")), 2)
+            raw_amount = float(pay.get("amount"))
         except (TypeError, ValueError):
             continue
-        if amount > 0 and amount == amount:          # rejects NaN too
+        if not math.isfinite(raw_amount):            # NaN / inf would crash whole()
+            continue
+        amount = whole(raw_amount)
+        if amount > 0:
             kept.append({"method": pay["method"], "amount": amount,
                          "note": clean_pay_note(pay.get("note"))})
-    session["payments"] = payment_lines() + kept
-    db().execute("DELETE FROM held_carts WHERE id = ?", (hid,))
-    db().commit()
+    session["payments"] = kept
     flash(f"Resumed held cart: {row['label']}.", "ok")
+    if swapped:
+        flash("The cart you had is held as \"Previous cart\".", "ok")
     return pos_redirect()
 
 
@@ -2240,21 +2496,25 @@ def note_of(pm, raw):
     return clean_pay_note(raw) if note_required(pm) else ""
 
 
-AMOUNT_RE = re.compile(r"(?:\d+|\d*\.\d{1,2})\Z")
+AMOUNT_RE = re.compile(r"\d+(?:\.0{1,2})?\Z")
 
 
 def parse_amount(raw):
-    """Digits with at most one decimal point - '1.2.3' and '12,,000' are rejected, not bent."""
-    raw = (raw or "").strip().replace(",", "").replace(CURRENCY, "")
+    """Whole tögrög: '12,000', '12000' and '12000.00' pass; '12.50', '1.2.3' and
+    '12,,000' are rejected, not bent."""
+    raw = (raw or "").strip().replace(CURRENCY, "")
+    if ",," in raw:
+        return None
+    raw = raw.replace(",", "")
     if not AMOUNT_RE.match(raw):
         return None
-    # Amounts are stored as REAL. Rounding to whole cents on the way in keeps every
-    # stored value exact enough that sums never drift (tugrik prices are whole anyway).
-    return round(float(raw), 2)
+    return int(raw.split(".")[0])
 
 
 @app.route("/pos/pay", methods=["POST"])
 def pos_pay():
+    if not (request.form.get("amount") or "").strip():
+        return pos_pay_exact()               # a method button with no amount pays the rest
     pm = valid_method(request.form.get("method", ""))
     if pm is None:
         flash("Pick a valid payment method.", "error")
@@ -2268,7 +2528,7 @@ def pos_pay():
         flash(err, "error")
         return pos_redirect(True)
     pays = payment_lines()
-    pays.append({"method": pm["key"], "amount": round(amount, 2),
+    pays.append({"method": pm["key"], "amount": whole(amount),
                  "note": note_of(pm, request.form.get("note"))})
     session["payments"] = pays
     return pos_redirect(True)
@@ -2287,8 +2547,8 @@ def pos_pay_exact():
     goods_total = cart_goods_total()
     pays = payment_lines()
     total, paid, _ = pay_totals(db(), pays, goods_total)
-    remaining = round(total - paid, 2)
-    if remaining <= 0.004:
+    remaining = whole(total - paid)
+    if remaining <= 0:
         flash("Already fully paid.", "ok")
     else:
         pays.append({"method": pm["key"], "amount": remaining,
@@ -2342,21 +2602,23 @@ def pay_state(pays, goods_total):
         note = clean_pay_note(p.get("note"))
         needs_note = note_required(m) and not note
         lines.append({"idx": i, "method": p["method"],
-                      "label": (m or {}).get("label", p["method"]),
-                      "amount": round(p["amount"], 2), "fee": round(fee, 2),
+                      "label": tr((m or {}).get("label", p["method"])),
+                      "amount": whole(p["amount"]), "fee": whole(fee),
                       "mode": mode if fee else None, "percent": percent,
                       "note": note, "needs_note": needs_note,
                       "api": f"/pos/api/pay/remove/{i}"})
     missing_note = any(l["needs_note"] for l in lines)
-    return {"ok": True, "goods": round(goods_total, 2), "vat": vat, "total": total,
+    return {"ok": True, "goods": whole(goods_total), "vat": vat, "total": total,
             "surcharge": surcharge_total(pays),
-            "paid": paid, "balance": max(round(total - paid, 2), 0.0),
-            "change": max(round(paid - total, 2), 0.0), "lines": lines,
-            "can_complete": bool(pays) and (total - paid) <= 0.004 and not missing_note}
+            "paid": paid, "balance": max(whole(total - paid), 0),
+            "change": max(whole(paid - total), 0), "lines": lines,
+            "can_complete": bool(pays) and (total - paid) <= 0 and not missing_note}
 
 
 @app.route("/pos/api/pay", methods=["POST"])
 def pos_api_pay():
+    if not (request.form.get("amount") or "").strip():
+        return pos_api_pay_exact()           # a method button with no amount pays the rest
     pm = valid_method(request.form.get("method", ""))
     if pm is None:
         return jsonify(ok=False, error="Pick a valid payment method.")
@@ -2367,7 +2629,7 @@ def pos_api_pay():
     if err:
         return jsonify(ok=False, error=err)
     pays = payment_lines()
-    pays.append({"method": pm["key"], "amount": round(amount, 2),
+    pays.append({"method": pm["key"], "amount": whole(amount),
                  "note": note_of(pm, request.form.get("note"))})
     session["payments"] = pays
     goods_total = cart_goods_total()
@@ -2385,8 +2647,8 @@ def pos_api_pay_exact():
     goods_total = cart_goods_total()
     pays = payment_lines()
     total, paid, _ = pay_totals(db(), pays, goods_total)
-    remaining = round(total - paid, 2)
-    if remaining <= 0.004:
+    remaining = whole(total - paid)
+    if remaining <= 0:
         return jsonify(ok=False, error="Already fully paid.")
     pays.append({"method": pm["key"], "amount": remaining,
                  "note": note_of(pm, request.form.get("note"))})
@@ -2426,7 +2688,7 @@ def sold_out_culprit(conn, need, entries, cart_sets):
 def pos_checkout():
     entries, goods_total = cart_entries()
     cart_sets, set_total = set_entries()
-    goods_total = round(goods_total + set_total, 2)
+    goods_total = whole(goods_total + set_total)
     pays = payment_lines()
     if not entries and not cart_sets:
         flash("Cart is empty.", "error")
@@ -2435,7 +2697,7 @@ def pos_checkout():
         flash("Add at least one payment (cash, card, bank transfer...).", "error")
         return pos_redirect(True)
     total, paid, vat = pay_totals(db(), pays, goods_total)
-    if paid + 0.004 < total:
+    if paid < total:
         flash(f"Payments cover {money(paid)} of {money(total)} - "
               f"{money(total - paid)} still due.", "error")
         return pos_redirect(True)
@@ -2534,13 +2796,13 @@ def checkout_statements(sale_id, ref, entries, cart_sets, need_lines, pays, pm_m
     stmts.append(("""INSERT INTO sale_items (sale_id, product_id, name, price, qty, line_total, n_name)
                     VALUES (?, ?, ?, ?, ?, ?, ?)""",
                   [(sale_id, p["id"], p["name"], p["price"], qty,
-                    round(p["price"] * qty, 2), norm(p["name"])) for p, qty in entries]))
+                    whole(p["price"] * qty), norm(p["name"])) for p, qty in entries]))
     if cart_sets:
         stmts.append(("""INSERT INTO sale_items (sale_id, product_id, set_id, name, price, qty,
                                                  line_total, n_name)
                         VALUES (?, NULL, ?, ?, ?, ?, ?, ?)""",
                       [(sale_id, s["id"], s["name"], s["unit_price"], qty,
-                        round(s["unit_price"] * qty, 2), norm(s["name"])) for s, qty in cart_sets]))
+                        whole(s["unit_price"] * qty), norm(s["name"])) for s, qty in cart_sets]))
     stmts.append(("""INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor,
                                                 sale_id, created_at)
                     SELECT id, qty, qty - ?, ?, 'sale', ?, ?, ? FROM products WHERE id = ?""",
@@ -2585,19 +2847,25 @@ def sales():
                      "               AND pn.n_note LIKE ? ESCAPE '\\')"
                      + " OR EXISTS (SELECT 1 FROM sale_items si"
                      "             WHERE si.sale_id = sales.id"
-                     "               AND si.n_name LIKE ? ESCAPE '\\')")
+                     "               AND si.n_name LIKE ? ESCAPE '\\')"
+                     + " OR EXISTS (SELECT 1 FROM warranty_lines wl"
+                     "             WHERE wl.sale_id = sales.id"
+                     "               AND wl.n_serial LIKE ? ESCAPE '\\')")
             clauses.append(f"({group})")
-            args += extra + [like, like]
+            args += extra + [like, like, like]
         if clauses:
             where = " AND ".join(clauses)
     agg = db().execute(
-        "SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN voided_at IS NULL THEN total END), 0) AS t"
+        "SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN voided_at IS NULL THEN total - refunded END), 0) AS t"
         " FROM sales WHERE " + where, args).fetchone()
     count, total = agg["n"], agg["t"]
     pages = max((count + SALES_PAGE - 1) // SALES_PAGE, 1)
     page = min(page, pages)
     rows = [dict(r) for r in db().execute(
-        "SELECT * FROM sales WHERE " + where + " ORDER BY id DESC LIMIT ? OFFSET ?",
+        "SELECT sales.*, (sales.refunded > 0 AND NOT EXISTS ("
+        "  SELECT 1 FROM sale_items si WHERE si.sale_id = sales.id AND si.qty >"
+        "  COALESCE((SELECT SUM(ri.qty) FROM refund_items ri WHERE ri.sale_item_id = si.id), 0)"
+        ")) AS fully_refunded FROM sales WHERE " + where + " ORDER BY id DESC LIMIT ? OFFSET ?",
         args + [SALES_PAGE, (page - 1) * SALES_PAGE]).fetchall()]
     split = {}
     if rows:
@@ -2609,11 +2877,11 @@ def sales():
     else:
         pays = []
     for r in pays:
-        label = methods.get(r["method"], r["method"])
+        label = tr(methods.get(r["method"], r["method"]))
         if r["commission_mode"] == "SURCHARGE" and r["commission_amount"]:
-            label += f" (+{money(r['commission_amount'])} fee)"
+            label += tr(" (+{fee} fee)", fee=money(r["commission_amount"]))
         elif r["commission_mode"] == "ABSORBED" and r["commission_amount"]:
-            label += f" ({money(r['commission_amount'])} absorbed)"
+            label += tr(" ({fee} absorbed)", fee=money(r["commission_amount"]))
         entry = f"{label} {money(r['amount'])}"
         note = clean_pay_note(r["note"])
         if note:
@@ -2623,15 +2891,21 @@ def sales():
         r["split"] = ", ".join(split.get(r["id"], []))
     if (request.args.get("format") == "json" or
             request.headers.get("X-Requested-With") == "xhr"):
-        return jsonify(q=q, total=round(total, 2), count=count, page=page, pages=pages, rows=[
+        return jsonify(q=q, total=whole(total), count=count, page=page, pages=pages, rows=[
             {"id": r["id"], "ref": r["ref"], "created_at": r["created_at"],
-             "item_count": r["item_count"], "total": round(r["total"], 2),
+             "item_count": r["item_count"], "total": whole(r["total"]),
              "split": r["split"], "customer_phone": r["customer_phone"],
-             "customer_note": r["customer_note"], "voided": bool(r.get("voided_at"))}
+             "customer_note": r["customer_note"], "voided": bool(r.get("voided_at")),
+             "refunded": whole(r.get("refunded") or 0),
+             "fully_refunded": bool(r.get("fully_refunded"))}
             for r in rows
         ])
+    today = db().execute(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(total - refunded), 0) AS t FROM sales"
+        " WHERE voided_at IS NULL AND created_at >= ?", (now_local()[:10],)).fetchone()
     return render_template("sales.html", sales=rows, total=total, q=q,
-                           count=count, page=page, pages=pages)
+                           count=count, page=page, pages=pages,
+                           today_count=today["n"], today_total=today["t"])
 
 
 @app.route("/sales/<int:sale_id>")
@@ -2646,13 +2920,233 @@ def receipt(sale_id):
     pays = conn.execute("SELECT * FROM payments WHERE sale_id = ? ORDER BY id",
                         (sale_id,)).fetchall()
     methods = {r["key"]: dict(r) for r in payment_rows()}
-    commission = round(sum(p["commission_amount"] or 0 for p in pays), 2)
+    commission = whole(sum(p["commission_amount"] or 0 for p in pays))
     # what the customer was actually charged then, not today's method settings
-    surcharge = round(sum(p["commission_amount"] or 0 for p in pays
-                          if p["commission_mode"] == "SURCHARGE"), 2)
+    surcharge = whole(sum(p["commission_amount"] or 0 for p in pays
+                          if p["commission_mode"] == "SURCHARGE"))
+    refunds = conn.execute("SELECT * FROM refunds WHERE sale_id = ? ORDER BY id", (sale_id,)).fetchall()
+    returned = {r["sale_item_id"]: r["n"] for r in conn.execute(
+        """SELECT ri.sale_item_id, SUM(ri.qty) AS n FROM refund_items ri
+           JOIN refunds rf ON rf.id = ri.refund_id WHERE rf.sale_id = ?
+           GROUP BY ri.sale_item_id""", (sale_id,)).fetchall()}
+    can_refund = not sale["voided_at"] and any(it["qty"] > returned.get(it["id"], 0) for it in items)
     return render_template("receipt.html", sale=sale, items=items, pays=pays,
                            commission=commission, surcharge=surcharge,
-                           vat=sale["vat_amount"] or 0, methods=methods)
+                           vat=sale["vat_amount"] or 0, methods=methods,
+                           refunds=refunds, returned=returned, can_refund=can_refund)
+
+
+# ------------------------------------------------------------- shop settings
+SETTING_DEFAULTS = {
+    "shop_name": "",
+    "shop_phone": "",
+    "shop_web": "",
+    "shop_address": "",
+    "warranty_default": "0",
+    "warranty_terms": """## Баталгааны нөхцөл
+- Баталгаат хугацаанд үйлдвэрийн гэмтэлтэй барааг үнэгүй засварлах буюу солино.
+- Хугацаа нь худалдан авсан өдрөөс эхэлж, баталгаат хуудсан дээр бичсэн хугацаагаар дуусна.
+- Засварт өгөхдөө энэ хуудас болон барааг бүрэн бүтэн авчирна уу.
+## Баталгаанд хамаарахгүй
+- Унасан, цохигдсон, хагарсан зэрэг механик гэмтэл.
+- Ус, шингэн орсон, хэт халсан эсвэл цахилгааны хүчдэлийн хэлбэлзлээс болсон гэмтэл.
+- Лац, наалт, серийн дугаар нь хөндөгдсөн, өөрөө задалсан эсвэл өөр газар засуулсан бараа.
+- Програм хангамж, вирус, тохиргооны асуудал.
+## Засвар
+- Оношилгоо, засвар ихэвчлэн 3–7 ажлын өдөр болно. Сэлбэг захиалах бол хугацаа сунаж болзошгүй.
+- Хийсэн засвар бүрийг дэлгүүрийн бүртгэлд тэмдэглэнэ.""",
+}
+MAX_WARRANTY_MONTHS = 120
+
+
+def months_of(raw):
+    """'' -> None (inherit); '0'..'120' -> int; anything else -> None (callers check)."""
+    raw = (raw or "").strip()
+    if not raw.isdigit():
+        return None
+    n = int(raw)
+    return n if 0 <= n <= MAX_WARRANTY_MONTHS else None
+
+
+def bad_months(raw):
+    return bool((raw or "").strip()) and months_of(raw) is None
+
+
+def shop():
+    cached = getattr(g, "_shop", None)
+    if cached is None:
+        cached = dict(SETTING_DEFAULTS)
+        try:
+            for r in db().execute("SELECT key, value FROM settings").fetchall():
+                if r["key"] in cached:
+                    cached[r["key"]] = r["value"]
+        except sqlite3.OperationalError:
+            pass                              # first boot before init_db finished
+        g._shop = cached
+    return cached
+
+
+def terms_blocks(text):
+    """Very small markup: '## ' heading, '- ' bullet, anything else a paragraph."""
+    out = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            out.append(("h", line.lstrip("#").strip()))
+        elif line[:2] in ("- ", "• ", "* "):
+            out.append(("li", line[2:].strip()))
+        else:
+            out.append(("p", line))
+    return out
+
+
+@app.route("/settings", methods=["GET", "POST"])
+def shop_settings():
+    if request.method == "POST":
+        if bad_months(request.form.get("warranty_default")):
+            flash("Warranty must be 0 to 120 months.", "error")
+            return render_template("settings.html", s=request.form)
+        conn = db()
+        for key in SETTING_DEFAULTS:
+            value = (request.form.get(key) or "").replace("\r\n", "\n").strip()
+            if key == "warranty_default":
+                value = str(months_of(value) or 0)
+            elif key == "warranty_terms":
+                value = value[:6000]
+            else:
+                value = value[:200]
+            conn.execute("INSERT INTO settings (key, value) VALUES (?, ?)"
+                         " ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+        conn.commit()
+        g.pop("_shop", None)
+        flash("Settings saved.", "ok")
+        return redirect(url_for("shop_settings"))
+    return render_template("settings.html", s=shop())
+
+
+# ------------------------------------------------------------- warranty card
+def tr_in(code, text, **values):
+    """Translate into a given language, whatever the till is set to."""
+    out = to_mn(text) if code == "mn" else text
+    return out.format(**values) if values else out
+
+
+def add_months(day, months):
+    """'2026-11-30' + 3 -> '2027-02-28' (clamped to the month's last day)."""
+    y, m, d = (int(x) for x in day[:10].split("-"))
+    m0 = m - 1 + months
+    y, m = y + m0 // 12, m0 % 12 + 1
+    last = [31, 29 if (y % 4 == 0 and (y % 100 or y % 400 == 0)) else 28,
+            31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]
+    return f"{y:04d}-{m:02d}-{min(d, last):02d}"
+
+
+def warranty_card_lines(conn, sale):
+    """One line per thing the customer took home: product lines as sold, sets split into
+    their parts. Refunded quantities are left off. Months: what the card saved, else the
+    product's, else its category's, else the shop default."""
+    sale_id = sale["id"]
+    items = conn.execute("SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id", (sale_id,)).fetchall()
+    returned = {r["sale_item_id"]: r["n"] for r in conn.execute(
+        """SELECT ri.sale_item_id, SUM(ri.qty) AS n FROM refund_items ri
+           JOIN refunds rf ON rf.id = ri.refund_id WHERE rf.sale_id = ?
+           GROUP BY ri.sale_item_id""", (sale_id,)).fetchall()}
+    set_ids = sorted({it["set_id"] for it in items if it["product_id"] is None and it["set_id"]})
+    parts = {}
+    if set_ids:
+        marks = ",".join("?" * len(set_ids))
+        for r in conn.execute(f"SELECT set_id, product_id, qty FROM set_products"
+                              f" WHERE set_id IN ({marks}) ORDER BY id", set_ids).fetchall():
+            parts.setdefault(r["set_id"], []).append(r)
+    pids = sorted({it["product_id"] for it in items if it["product_id"]}
+                  | {r["product_id"] for rows in parts.values() for r in rows})
+    prods = {}
+    if pids:
+        marks = ",".join("?" * len(pids))
+        prods = {r["id"]: r for r in conn.execute(
+            f"""SELECT p.id, p.name, p.brand, p.model, p.warranty_months,
+                       c.name AS category, c.warranty_months AS cat_months
+                FROM products p LEFT JOIN categories c ON c.id = p.category_id
+                WHERE p.id IN ({marks})""", pids).fetchall()}
+    saved = {r["line_key"]: r for r in conn.execute(
+        "SELECT * FROM warranty_lines WHERE sale_id = ?", (sale_id,)).fetchall()}
+    default = months_of(shop().get("warranty_default")) or 0
+    day = (sale["created_at"] or now_local())[:10]
+
+    def line(key, name, prod, qty, group):
+        own = saved.get(key)
+        if own is not None and own["months"] is not None:
+            months = own["months"]
+        elif prod is not None and prod["warranty_months"] is not None:
+            months = prod["warranty_months"]
+        elif prod is not None and prod["cat_months"] is not None:
+            months = prod["cat_months"]
+        else:
+            months = default
+        bits = [prod["brand"], prod["model"]] if prod is not None else []
+        return {"key": key, "name": name, "qty": qty, "group": group,
+                "category": prod["category"] if prod is not None else None,
+                "detail": " ".join(b for b in bits if b),
+                "serial": (own["serial"] if own is not None else None) or "",
+                "months": months, "until": add_months(day, months) if months else None}
+
+    lines = []
+    for it in items:
+        left = it["qty"] - returned.get(it["id"], 0)
+        if left <= 0:
+            continue
+        if it["product_id"] is not None:
+            lines.append(line(f"i{it['id']}", it["name"], prods.get(it["product_id"]), left, None))
+        elif parts.get(it["set_id"]):
+            for r in parts[it["set_id"]]:
+                prod = prods.get(r["product_id"])
+                lines.append(line(f"i{it['id']}-p{r['product_id']}",
+                                  prod["name"] if prod is not None else "?", prod, left * r["qty"], it["name"]))
+        else:
+            lines.append(line(f"i{it['id']}", it["name"], None, left, None))
+    return lines
+
+
+@app.route("/sales/<int:sale_id>/warranty", methods=["GET", "POST"])
+def warranty(sale_id):
+    conn = db()
+    sale = conn.execute("SELECT * FROM sales WHERE id = ?", (sale_id,)).fetchone()
+    if sale is None:
+        flash("Sale not found.", "error")
+        return redirect(url_for("sales"))
+    if sale["voided_at"]:
+        flash("A voided sale has no warranty card.", "error")
+        return redirect(url_for("receipt", sale_id=sale_id))
+    card_lang = request.values.get("lang") if request.values.get("lang") in LANGS else "mn"
+    lines = warranty_card_lines(conn, sale)
+    if request.method == "POST":
+        rows = []
+        for ln in lines:
+            serial = clean_note(request.form.get("serial_" + ln["key"]))[:120]
+            raw = request.form.get("months_" + ln["key"])
+            if bad_months(raw):
+                flash("Warranty must be 0 to 120 months.", "error")
+                return redirect(url_for("warranty", sale_id=sale_id, lang=card_lang))
+            rows.append((sale_id, ln["key"], serial or None, norm(serial), months_of(raw)))
+        if rows:
+            conn.script([("""INSERT INTO warranty_lines (sale_id, line_key, serial, n_serial, months)
+                             VALUES (?, ?, ?, ?, ?)
+                             ON CONFLICT(sale_id, line_key) DO UPDATE SET
+                               serial = excluded.serial, n_serial = excluded.n_serial,
+                               months = excluded.months""", rows)])
+        if request.form.get("print"):
+            return redirect(url_for("warranty", sale_id=sale_id, lang=card_lang, print=1))
+        flash("Warranty card saved.", "ok")
+        return redirect(url_for("warranty", sale_id=sale_id, lang=card_lang))
+    seller = conn.execute("SELECT actor FROM inventory_logs WHERE sale_id = ? AND reason = 'sale'"
+                          " AND actor IS NOT NULL LIMIT 1", (sale_id,)).fetchone()
+    return render_template("warranty.html", sale=sale, lines=lines, card_lang=card_lang,
+                           seller=seller["actor"] if seller else None,
+                           c=lambda text, **v: tr_in(card_lang, text, **v),
+                           shop=shop(), terms=terms_blocks(shop()["warranty_terms"]),
+                           auto_print=request.args.get("print") == "1")
 
 
 def stock_taken_by(conn, sale_id):
@@ -2694,12 +3188,15 @@ def sale_void(sale_id):
     if sale["voided_at"]:
         flash(f"Sale {sale['ref']} was already voided.", "error")
         return redirect(url_for("receipt", sale_id=sale_id))
+    if sale["refunded"]:
+        flash(f"Sale {sale['ref']} already has a refund - refund the rest instead of voiding it.", "error")
+        return redirect(url_for("receipt", sale_id=sale_id))
     taken = stock_taken_by(conn, sale_id)
     who = actor()
     stmts = [
         # Two admins voiding at once: the second hits the guard and changes nothing.
-        ("INSERT INTO stock_guards (id) SELECT 1 FROM sales WHERE id = ? AND voided_at IS NOT NULL",
-         (sale_id,)),
+        ("INSERT INTO stock_guards (id) SELECT 1 FROM sales WHERE id = ?"
+         " AND (voided_at IS NOT NULL OR refunded > 0)", (sale_id,)),
         ("UPDATE sales SET voided_at = ?, voided_by = ? WHERE id = ?", (now_local(), who, sale_id)),
     ]
     if taken:
@@ -2716,11 +3213,141 @@ def sale_void(sale_id):
     return redirect(url_for("receipt", sale_id=sale_id))
 
 
+# ------------------------------------------------------------------ refunds
+def refund_lines(conn, sale_id):
+    """Each line of the sale with how many already went back and how many still can."""
+    out = []
+    for r in conn.execute("""SELECT si.*, COALESCE((SELECT SUM(ri.qty) FROM refund_items ri
+                                                    WHERE ri.sale_item_id = si.id), 0) AS returned
+                             FROM sale_items si WHERE si.sale_id = ? ORDER BY si.id""",
+                          (sale_id,)).fetchall():
+        d = dict(r)
+        d["left"] = max(d["qty"] - d["returned"], 0)
+        out.append(d)
+    return out
+
+
+def refund_money(sale, pays):
+    """(goods, vat, refundable): what the customer can get back at most. A card
+    surcharge was the provider's fee, so it is not handed back."""
+    surcharge = sum(p["commission_amount"] or 0 for p in pays if p["commission_mode"] == "SURCHARGE")
+    vat = sale["vat_amount"] or 0
+    refundable = whole(sale["total"]) - whole(surcharge)
+    return refundable - vat, vat, refundable
+
+
+def refund_quote(lines, picks, sale, pays):
+    """Money back for {sale_item_id: qty}. Each line pays back its price plus its share of
+    the sale's VAT; the refund that empties the sale takes the exact remainder, so the
+    refunds of one sale always add up to its goods + VAT, never a tögrög more or less."""
+    goods, vat, refundable = refund_money(sale, pays)
+    left = refundable - whole(sale["refunded"] or 0)
+    per_line = {}
+    for ln in lines:
+        q = picks.get(ln["id"], 0)
+        if q:
+            base = whole(ln["price"]) * q
+            per_line[ln["id"]] = base + (whole(base * vat / goods) if vat and goods else 0)
+    empties = all(picks.get(ln["id"], 0) >= ln["left"] for ln in lines)
+    total = left if empties else min(sum(per_line.values()), left)
+    return max(total, 0), per_line
+
+
+@app.route("/sales/<int:sale_id>/refund", methods=["GET", "POST"])
+def sale_refund(sale_id):
+    conn = db()
+    sale = conn.execute("SELECT * FROM sales WHERE id = ?", (sale_id,)).fetchone()
+    if sale is None:
+        flash("Sale not found.", "error")
+        return redirect(url_for("sales"))
+    if sale["voided_at"]:
+        flash(f"Sale {sale['ref']} was voided - there is nothing to refund.", "error")
+        return redirect(url_for("receipt", sale_id=sale_id))
+    lines = refund_lines(conn, sale_id)
+    pays = conn.execute("SELECT * FROM payments WHERE sale_id = ? ORDER BY id", (sale_id,)).fetchall()
+    if not any(ln["left"] for ln in lines):
+        flash(f"Everything on {sale['ref']} has already been refunded.", "error")
+        return redirect(url_for("receipt", sale_id=sale_id))
+    methods = payment_rows()
+    default_method = pays[0]["method"] if pays else (methods[0]["key"] if methods else "cash")
+
+    def page(error=None, picks=None):
+        goods, vat, refundable = refund_money(sale, pays)
+        return render_template("refund.html", sale=sale, lines=lines, methods=methods,
+                               method=request.form.get("method") or default_method,
+                               picks=picks or {}, error=error, goods=goods, vat=vat,
+                               refundable=refundable, left=refundable - whole(sale["refunded"] or 0),
+                               reason=request.form.get("reason", ""),
+                               restock=request.method == "GET" or request.form.get("restock") == "1")
+
+    if request.method == "GET":
+        return page()
+
+    everything = request.form.get("all") == "1"
+    picks = {}
+    for ln in lines:
+        q = ln["left"] if everything else to_int(request.form.get(f"qty_{ln['id']}") or 0)
+        if q is None or q < 0 or q > ln["left"]:
+            return page(f"{ln['name']}: you can return 0 to {ln['left']}.", picks), 400
+        if q:
+            picks[ln["id"]] = q
+    if not picks:
+        return page("Pick at least one item to refund."), 400
+    method = request.form.get("method") or ""
+    if method not in {m["key"] for m in methods}:
+        return page("Pick how the money goes back.", picks), 400
+    restock = request.form.get("restock") == "1"
+    reason = clean_note(request.form.get("reason"))
+    amount, per_line = refund_quote(lines, picks, sale, pays)
+    who, stamp = actor(), now_local()
+
+    by_id = {ln["id"]: ln for ln in lines}
+    back = {}                                         # product_id -> qty onto the shelf
+    if restock:
+        for lid, q in picks.items():
+            ln = by_id[lid]
+            if ln["product_id"] is not None:
+                back[ln["product_id"]] = back.get(ln["product_id"], 0) + q
+            elif ln["set_id"] is not None:
+                for c in conn.execute("SELECT product_id, qty FROM set_products WHERE set_id = ?",
+                                      (ln["set_id"],)).fetchall():
+                    back[c["product_id"]] = back.get(c["product_id"], 0) + q * c["qty"]
+    stmts = [
+        # a void, or another refund of the same lines, that landed first aborts this one
+        ("INSERT INTO stock_guards (id) SELECT 1 FROM sales WHERE id = ? AND voided_at IS NOT NULL",
+         (sale_id,)),
+        ("""INSERT INTO stock_guards (id) SELECT 1 FROM sale_items si WHERE si.id = ?
+              AND si.qty < ? + COALESCE((SELECT SUM(qty) FROM refund_items WHERE sale_item_id = si.id), 0)""",
+         [(lid, q) for lid, q in picks.items()]),
+        ("""INSERT INTO refunds (sale_id, amount, method, restocked, reason, actor, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+         (sale_id, amount, method, 1 if restock else 0, reason or None, who, stamp)),
+        ("""INSERT INTO refund_items (refund_id, sale_item_id, qty, amount)
+            VALUES ((SELECT MAX(id) FROM refunds WHERE sale_id = ?), ?, ?, ?)""",
+         [(sale_id, lid, q, per_line.get(lid, 0)) for lid, q in picks.items()]),
+        ("UPDATE sales SET refunded = refunded + ? WHERE id = ?", (amount, sale_id)),
+    ]
+    if back:
+        stmts.append((LOG_SQL, [log_params(pid, q, "refund", sale_id, who) for pid, q in back.items()]))
+        stmts.append(("UPDATE products SET qty = qty + ? WHERE id = ?",
+                      [(q, pid) for pid, q in back.items()]))
+    try:
+        conn.script(stmts)
+    except sqlite3.IntegrityError:
+        flash("Someone changed this sale at the same moment - nothing was refunded. Check it and try again.",
+              "error")
+        return redirect(url_for("receipt", sale_id=sale_id))
+    label = {m["key"]: m["label"] for m in methods}.get(method, method)
+    flash(f"Refunded {money(amount)} by {label}"
+          + (" - items are back in stock." if back else "."), "ok")
+    return redirect(url_for("receipt", sale_id=sale_id))
+
+
 # -------------------------------------------------- template globals
 @app.context_processor
 def erp_globals():
     rows = payment_rows()
-    return {"PAY_METHODS": {r["key"]: r["label"] for r in rows},
+    return {"PAY_METHODS": {r["key"]: tr(r["label"]) for r in rows},
             "PAYMENT_METHODS": [dict(r) for r in rows]}
 
 

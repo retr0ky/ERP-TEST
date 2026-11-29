@@ -14,11 +14,11 @@
           <td class="num qty {{ 'bad' if p['qty'] <= 0 }} {{ 'warn' if p['qty'] > 0 and p['qty'] <= p['low_stock_at'] }}">{{ p['qty'] }}</td>
           <td class="muted">{{ p['supplier'] or '—' }}</td>
           <td class="acts"><div class="acts-grid">
-            <a class="btn tiny ghost" href="{{ url_for('product_adjust', pid=p['id']) }}">Stock</a>
-            {% if is_admin %}<a class="btn tiny ghost" href="{{ url_for('product_edit', pid=p['id']) }}">Edit</a>{% endif %}
+            <a class="btn tiny ghost" href="{{ url_for('product_adjust', pid=p['id']) }}">{{ _('Stock') }}</a>
+            {% if is_admin %}<a class="btn tiny ghost" href="{{ url_for('product_edit', pid=p['id']) }}">{{ _('Edit') }}</a>{% endif %}
             <form method="post" action="{{ url_for('pos_add', pid=p['id']) }}">
 {{ csrf_field }}
-              <button class="btn tiny ghost" title="Add to the current sale and open the till">+ Cart</button>
+              <button class="btn tiny ghost" title="{{ _('Add to the current sale and open the till') }}">{{ _('+ Cart') }}</button>
             </form>
           </div></td>
         </tr>

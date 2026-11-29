@@ -1,25 +1,25 @@
 {% extends "base.html" %}
-{% block title %}Adjust stock{% endblock %}
+{% block title %}{{ _('Adjust stock') }}{% endblock %}
 {% block content %}
-<h1>Adjust stock</h1>
-<p class="lede">{{ p['name'] }} · <b class="text">{{ p['qty'] }}</b> in stock now</p>
+<h1>{{ _('Adjust stock') }}</h1>
+<p class="lede">{{ p['name'] }} · <b class="text">{{ p['qty'] }}</b> {{ _('in stock now') }}</p>
 <form method="post" class="form panel">
 {{ csrf_field }}
-  <div class="choice" role="radiogroup" aria-label="Direction">
+  <div class="choice" role="radiogroup" aria-label="{{ _('Direction') }}">
     <label><input type="radio" name="direction" value="in" checked>
-      <span class="t">Stock in<span>Delivery received, or a count came out higher</span></span></label>
+      <span class="t">{{ _('Stock in') }}<span>{{ _('Delivery received, or a count came out higher') }}</span></span></label>
     {% if is_admin or ADMIN_ON %}
     <label><input type="radio" name="direction" value="out">
-      <span class="t">Stock out<span>Damaged, lost, used in the shop, or a count came out lower{% if not is_admin %}. Asks for the manager PIN{% endif %}</span></span></label>
+      <span class="t">{{ _('Stock out') }}<span>{{ _('Damaged, lost, used in the shop, or a count came out lower') }}{% if not is_admin %}. {{ _('Asks for the manager PIN') }}{% endif %}</span></span></label>
     {% else %}
-    <p class="muted small">Cashiers can only add stock. Taking stock out needs an admin.</p>
+    <p class="muted small">{{ _('Cashiers can only add stock. Taking stock out needs an admin.') }}</p>
     {% endif %}
   </div>
-  <label>Quantity<input name="qty" type="number" min="1" value="1" inputmode="numeric" autofocus required></label>
-  <label>Reason<input name="reason" maxlength="200" placeholder="e.g. delivery from supplier"><span class="hint">Shows in the stock log</span></label>
+  <label>{{ _('Quantity') }}<input name="qty" type="number" min="1" value="1" inputmode="numeric" autofocus required></label>
+  <label>{{ _('Reason') }}<input name="reason" maxlength="200" placeholder="{{ _('e.g. delivery from supplier') }}"><span class="hint">{{ _('Shows in the stock log') }}</span></label>
   <div class="actions">
-    <button class="btn">Apply</button>
-    <a class="btn ghost" href="{{ url_for('inventory') }}">Cancel</a>
+    <button class="btn">{{ _('Apply') }}</button>
+    <a class="btn ghost" href="{{ url_for('inventory') }}">{{ _('Cancel') }}</a>
   </div>
 </form>
 {% endblock %}

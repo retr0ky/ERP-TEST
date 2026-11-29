@@ -3,55 +3,56 @@
 {% set cat_id = (p['category_id'] or 0) | int %}
 {% set sup_id = (p['supplier_id'] or 0) | int %}
 {% set pid = request.view_args.get('pid') %}
-{% block title %}{{ 'Edit product' if pid else 'New product' }}{% endblock %}
+{% block title %}{{ _('Edit product') if pid else _('New product') }}{% endblock %}
 {% block content %}
 <div class="pagehead">
-  <h1>{{ 'Edit product' if pid else 'New product' }}</h1>
-  {% if pid %}<span class="spacer"></span><a class="btn ghost" href="{{ url_for('product_adjust', pid=pid) }}">Adjust stock</a>{% endif %}
+  <h1>{{ _('Edit product') if pid else _('New product') }}</h1>
+  {% if pid %}<span class="spacer"></span><a class="btn ghost" href="{{ url_for('product_adjust', pid=pid) }}">{{ _('Adjust stock') }}</a>{% endif %}
 </div>
 <form method="post" class="form panel">
 {{ csrf_field }}
-  <label class="wide">Name<input name="name" value="{{ p['name'] or '' }}" required autofocus></label>
-  <label>Brand<input name="brand" value="{{ p['brand'] or '' }}"></label>
-  <label>Model<input name="model" value="{{ p['model'] or '' }}"></label>
-  <label>Category
+  <label class="wide">{{ _('Name') }}<input name="name" value="{{ p['name'] or '' }}" required autofocus></label>
+  <label>{{ _('Brand') }}<input name="brand" value="{{ p['brand'] or '' }}"></label>
+  <label>{{ _('Model') }}<input name="model" value="{{ p['model'] or '' }}"></label>
+  <label>{{ _('Category') }}
     <select name="category_id">
-      <option value="">None</option>
+      <option value="">{{ _('None') }}</option>
       {% for c in categories %}
         <option value="{{ c['id'] }}" {{ 'selected' if c['id'] == cat_id }}>{{ c['name'] }}</option>
       {% endfor %}
     </select>
   </label>
-  <label>Supplier
+  <label>{{ _('Supplier') }}
     <select name="supplier_id">
-      <option value="">None</option>
+      <option value="">{{ _('None') }}</option>
       {% for s in suppliers %}
         <option value="{{ s['id'] }}" {{ 'selected' if s['id'] == sup_id }}>{{ s['name'] }}</option>
       {% endfor %}
     </select>
   </label>
-  <label>SKU<input name="sku" value="{{ p['sku'] or '' }}"><span class="hint">Optional</span></label>
-  <label>Barcode<input name="barcode" value="{{ p['barcode'] or '' }}"><span class="hint">Scan it, or type a short code like 120mmfan</span></label>
-  <label>Cost ({{ CURRENCY }})<input name="cost" type="number" step="0.01" min="0" inputmode="decimal" value="{{ ('%.2f' % ((p['cost'] or 0) | float)) | replace('.00', '') }}"></label>
-  <label>Price ({{ CURRENCY }})<input name="price" type="number" step="0.01" min="0" inputmode="decimal" value="{{ ('%.2f' % ((p['price'] or 0) | float)) | replace('.00', '') }}"></label>
-  <label>In stock<input name="qty" type="number" min="0" inputmode="numeric" value="{{ p['qty'] or 0 }}"></label>
-  <label>Reorder at<input name="low_stock_at" type="number" min="0" inputmode="numeric" value="{{ p['low_stock_at'] or 5 }}"><span class="hint">Shows as low stock at or below this</span></label>
-  <label class="wide">Specifications<textarea name="specifications" rows="3">{{ p['specifications'] or '' }}</textarea></label>
+  <label>{{ _('SKU') }}<input name="sku" value="{{ p['sku'] or '' }}"><span class="hint">{{ _('Optional') }}</span></label>
+  <label>{{ _('Barcode') }}<input name="barcode" value="{{ p['barcode'] or '' }}"><span class="hint">{{ _('Scan it, or type a short code like 120mmfan') }}</span></label>
+  <label>{{ _('Cost') }} ({{ CURRENCY }})<input name="cost" type="number" step="1" min="0" inputmode="numeric" value="{{ (p['cost'] or 0) | int }}"></label>
+  <label>{{ _('Price') }} ({{ CURRENCY }})<input name="price" type="number" step="1" min="0" inputmode="numeric" value="{{ (p['price'] or 0) | int }}"></label>
+  <label>{{ _('In stock') }}<input name="qty" type="number" min="0" inputmode="numeric" value="{{ p['qty'] or 0 }}"></label>
+  <label>{{ _('Reorder at') }}<input name="low_stock_at" type="number" min="0" inputmode="numeric" value="{{ p['low_stock_at'] or 5 }}"><span class="hint">{{ _('Shows as low stock at or below this') }}</span></label>
+  <label>{{ _('Warranty (months)') }}<input name="warranty_months" type="number" min="0" max="120" inputmode="numeric" value="{{ p['warranty_months'] if p and p['warranty_months'] is not none else '' }}" placeholder="{{ _('From category') }}"><span class="hint">{{ _("Empty uses the category's warranty") }}</span></label>
+  <label class="wide">{{ _('Specifications') }}<textarea name="specifications" rows="3">{{ p['specifications'] or '' }}</textarea></label>
   <div class="actions">
-    <button class="btn">{{ 'Save changes' if pid else 'Add product' }}</button>
-    <a class="btn ghost" href="{{ url_for('inventory') }}">Cancel</a>
+    <button class="btn">{{ _('Save changes') if pid else _('Add product') }}</button>
+    <a class="btn ghost" href="{{ url_for('inventory') }}">{{ _('Cancel') }}</a>
   </div>
 </form>
 
 {% if pid and is_admin %}
 <div class="danger-zone">
   <div class="t">
-    <h2>Delete this product</h2>
-    <p>It disappears from the till and the stock list. Past sales keep it, and you can restore it from Inventory → Deleted.</p>
+    <h2>{{ _('Delete this product') }}</h2>
+    <p>{{ _('It disappears from the till and the stock list. Past sales keep it, and you can restore it from Inventory → Deleted.') }}</p>
   </div>
   <form method="post" action="{{ url_for('product_delete', pid=pid) }}" data-confirm="1">
 {{ csrf_field }}
-    <button class="btn danger">Delete product</button>
+    <button class="btn danger">{{ _('Delete product') }}</button>
   </form>
 </div>
 {% endif %}

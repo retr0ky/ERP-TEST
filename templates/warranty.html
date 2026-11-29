@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}{{ _('Warranty card') }} · {{ sale['ref'] }}{% endblock %}
+{% block mainclass %}wc-main{% endblock %}
+{% block content %}
+<style>@page { size: A4 portrait; margin: 0; }</style>
+{% set day = (sale['created_at'] or '')[:10] %}
+{% set longest = lines | map(attribute='months') | max if lines else 0 %}
+{% set n_lines = lines | length %}
+{% set density = 'tight' if n_lines > 14 else 'compact' if n_lines > 9 else '' %}
+
+<div class="wc-tools no-print">
+  <a class="btn ghost" href="{{ url_for('receipt', sale_id=sale['id']) }}">← {{ _('Back to receipt') }}</a>
+  <span class="wc-tools-title"><b>{{ _('Warranty card') }}</b> · {{ sale['ref'] }}</span>
+  <span class="spacer"></span>
+  <div class="langs wc-lang" role="group" aria-label="{{ _('Card language') }}">
+    <a href="{{ url_for('warranty', sale_id=sale['id'], lang='mn') }}" class="{{ 'on' if card_lang == 'mn' }}" lang="mn">Монгол</a>
+    <a href="{{ url_for('warranty', sale_id=sale['id'], lang='en') }}" class="{{ 'on' if card_lang == 'en' }}" lang="en">English</a>
+  </div>
+  <button class="btn ghost" form="wc-form">{{ _('Save') }}</button>
+  <button class="btn" form="wc-form" name="print" value="1">{{ _('Save and print') }}</button>
+</div>
+<p class="wc-hint no-print">
+  {{ _('Type serial numbers and change months right on the card, then print it on one A4 sheet.') }}
+  {% if n_lines > 20 %}<br><b class="warn-text">{{ _('This sale has {n} lines - more than fit on one card. Print two cards, or write the rest by hand.', n=n_lines) }}</b>{% endif %}
+  {% if not shop['shop_name'] %}<br><a href="{{ url_for('shop_settings') }}">{{ _('Add your shop name and phone in Settings') }}</a>{% endif %}
+</p>
+
+<form method="post" id="wc-form" class="wc-scroll">
+{{ csrf_field }}
+<input type="hidden" name="lang" value="{{ card_lang }}">
+
+<section class="wc-sheet {{ density }}" lang="{{ card_lang }}">
+  <header class="wc-top">
+    <div class="wc-shop">
+      <div class="wc-shopname">{{ shop['shop_name'] or 'ERP' }}</div>
+      {% if shop['shop_phone'] or shop['shop_web'] %}
+        <div class="wc-contact">{{ shop['shop_phone'] }}{% if shop['shop_phone'] and shop['shop_web'] %}<i>·</i>{% endif %}{{ shop['shop_web'] }}</div>
+      {% endif %}
+      {% if shop['shop_address'] %}<div class="wc-contact">{{ shop['shop_address'] }}</div>{% endif %}
+    </div>
+    <div class="wc-title">
+      <svg class="wc-shield" viewBox="0 0 48 56" aria-hidden="true"><path d="M24 2 45 10v17c0 13-9 22.5-21 27C12 49.5 3 40 3 27V10z" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="m15 28 6.5 6.5L34 22" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div>
+        <h1>{{ c('Warranty card') }}</h1>
+        <div class="wc-no">№ {{ sale['ref'] }}</div>
+      </div>
+    </div>
+  </header>
+
+  <dl class="wc-facts">
+    <div><dt>{{ c('Date of sale') }}</dt><dd>{{ day.replace('-', '.') }}</dd></div>
+    <div><dt>{{ c('Customer phone') }}</dt><dd>{{ sale['customer_phone'] or '' }}</dd></div>
+    <div><dt>{{ c('Warranty') }}</dt><dd>{% if longest %}{{ c('up to {n} month' if longest == 1 else 'up to {n} months', n=longest) }}{% else %}—{% endif %}</dd></div>
+    <div><dt>{{ c('Seller') }}</dt><dd>{{ seller or '' }}</dd></div>
+  </dl>
+
+  <table class="wc-table">
+    <thead><tr>
+      <th class="n">№</th><th>{{ c('Item') }}</th><th class="sn">{{ c('Serial number') }}</th>
+      <th class="q">{{ c('Qty') }}</th><th class="m">{{ c('Months') }}</th><th class="u">{{ c('Valid until') }}</th>
+    </tr></thead>
+    <tbody>
+    {% for ln in lines %}
+      <tr>
+        <td class="n">{{ loop.index }}</td>
+        <td class="it">
+          <b>{{ ln['name'] }}</b>
+          {% if ln['detail'] or ln['group'] %}<small>{{ ln['detail'] }}{% if ln['detail'] and ln['group'] %} · {% endif %}{% if ln['group'] %}{{ ln['group'] }}{% endif %}</small>{% endif %}
+        </td>
+        <td class="sn"><input placeholder=" " name="serial_{{ ln['key'] }}" value="{{ ln['serial'] }}" maxlength="120" autocomplete="off" spellcheck="false" aria-label="{{ _('Serial number') }}: {{ ln['name'] }}"></td>
+        <td class="q">{{ ln['qty'] }}</td>
+        <td class="m"><input name="months_{{ ln['key'] }}" value="{{ ln['months'] }}" inputmode="numeric" maxlength="3" class="wc-months" aria-label="{{ _('Months') }}: {{ ln['name'] }}"></td>
+        <td class="u" data-until>{{ ln['until'].replace('-', '.') if ln['until'] else '—' }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="wc-none">{{ c('Nothing on this sale is under warranty.') }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <div class="wc-sum">
+    <div class="wc-total"><span>{{ c('Amount paid') }}</span><b>{{ (sale['total'] - (sale['refunded'] or 0)) | money }}</b></div>
+    <div class="wc-signs">
+      <div><span class="line"></span>{{ c('Seller') }}</div>
+      <div><span class="line"></span>{{ c('Customer') }}</div>
+    </div>
+  </div>
+
+  <div class="wc-terms">
+    {% set ns = namespace(open=false) %}
+    {% for kind, text in terms %}
+      {% if kind == 'li' and not ns.open %}<ul>{% set ns.open = true %}{% endif %}
+      {% if kind != 'li' and ns.open %}</ul>{% set ns.open = false %}{% endif %}
+      {% if kind == 'h' %}<h2>{{ text }}</h2>{% elif kind == 'li' %}<li>{{ text }}</li>{% else %}<p>{{ text }}</p>{% endif %}
+    {% endfor %}
+    {% if ns.open %}</ul>{% endif %}
+    {% if not terms %}<p class="wc-none no-print">{{ _('No warranty terms yet - write them in Settings.') }}</p>{% endif %}
+  </div>
+
+  <footer class="wc-bottom">{{ c('Keep this card. Bring it with the item for any warranty repair.') }}</footer>
+</section>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const day = {{ (sale['created_at'] or '')[:10] | tojson }};
+  function addMonths(d, n) {
+    let [y, m, dd] = d.split('-').map(Number);
+    const m0 = m - 1 + n; y += Math.floor(m0 / 12); m = m0 % 12 + 1;
+    const last = new Date(y, m, 0).getDate();
+    return y + '.' + String(m).padStart(2, '0') + '.' + String(Math.min(dd, last)).padStart(2, '0');
+  }
+  document.querySelectorAll('.wc-months').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      inp.value = inp.value.replace(/[^0-9]/g, '').slice(0, 3);
+      const n = parseInt(inp.value, 10);
+      const cell = inp.closest('tr').querySelector('[data-until]');
+      cell.textContent = n > 0 && n <= 120 ? addMonths(day, n) : '—';
+    });
+  });
+  // Enter in a serial box jumps to the next one, like a scanner expects
+  const serials = Array.from(document.querySelectorAll('.wc-table td.sn input'));
+  serials.forEach((inp, i) => inp.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (serials[i + 1]) serials[i + 1].focus();
+  }));
+  {% if auto_print %}
+  history.replaceState(null, '', location.pathname + '?lang={{ card_lang }}');
+  window.addEventListener('load', () => setTimeout(() => window.print(), 150));
+  {% endif %}
+})();
+</script>
+{% endblock %}

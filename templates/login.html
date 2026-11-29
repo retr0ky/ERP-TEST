@@ -1,22 +1,26 @@
 {% extends "base.html" %}
-{% block title %}Log in{% endblock %}
+{% block title %}{{ _('Log in') }}{% endblock %}
 {% block content %}
 <div class="auth">
   <div class="auth-card">
     <div class="brand" aria-hidden="true" style="margin-bottom:1.5rem"><span class="brand-mark">₮</span><span>ERP</span></div>
-    <h1>Log in to the till</h1>
-    <p class="lede">Use the account your admin gave you.</p>
+    <h1>{{ _('Log in to the till') }}</h1>
+    <p class="lede">{{ _('Use the account your admin gave you.') }}</p>
     <form method="post" class="panel">
 {{ csrf_field }}
-      <label>Username
+      <label>{{ _('Username') }}
         <input name="username" type="text" autocomplete="username" autocapitalize="none" autofocus required maxlength="32">
       </label>
-      <label>Password
+      <label>{{ _('Password') }}
         <input name="password" type="password" autocomplete="current-password">
       </label>
       <input type="hidden" name="nxt" value="{{ nxt }}">
-      <button class="btn big">Log in</button>
+      <button class="btn big">{{ _('Log in') }}</button>
     </form>
+    <p class="langs login-langs">
+      <a href="{{ url_for('set_lang', code='mn', next=url_for('login', nxt=nxt)) }}" class="{{ 'on' if LANG == 'mn' }}" lang="mn">Монгол</a>
+      <a href="{{ url_for('set_lang', code='en', next=url_for('login', nxt=nxt)) }}" class="{{ 'on' if LANG == 'en' }}" lang="en">English</a>
+    </p>
   </div>
 </div>
 {% endblock %}

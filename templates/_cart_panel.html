@@ -8,8 +8,8 @@
 {% set has_cart = cart or cart_sets %}
   <div class="paper" aria-live="polite">
     <div class="paper-head">
-      <b>Current sale</b>
-      <span>{% if has_cart %}{{ n_items }} item{{ '' if n_items == 1 else 's' }}{% else %}empty{% endif %}</span>
+      <b>{{ _('Current sale') }}</b>
+      <span>{% if has_cart %}{{ _('{n} item' if n_items == 1 else '{n} items', n=n_items) }}{% else %}{{ _('empty') }}{% endif %}</span>
     </div>
     {% if has_cart %}
       <ol class="lines">
@@ -18,15 +18,15 @@
           <li class="line {{ 'oos' if sh }}" data-key="p{{ p['id'] }}" data-qty="{{ qty }}">
             <div class="l-main"><span class="l-name">{{ p['name'] }}</span><span class="l-total">{{ (p['price'] * qty) | money }}</span></div>
             <div class="l-sub">
-              <span>{{ p['price'] | money }} each</span>
+              <span>{{ _('{price} each', price=p['price'] | money) }}</span>
               <span class="qtybox">
-                <form method="post" action="{{ url_for('pos_dec', pid=p['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn" aria-label="One fewer {{ p['name'] }}" title="One fewer">−</button></form>
+                <form method="post" action="{{ url_for('pos_dec', pid=p['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn" aria-label="{{ _('One fewer') }}: {{ p['name'] }}" title="{{ _('One fewer') }}">−</button></form>
                 <span class="qn">{{ qty }}</span>
-                <form method="post" action="{{ url_for('pos_add', pid=p['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn" aria-label="One more {{ p['name'] }}" title="One more">+</button></form>
-                <form method="post" action="{{ url_for('pos_remove', pid=p['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn x" aria-label="Remove {{ p['name'] }}" title="Remove">✕</button></form>
+                <form method="post" action="{{ url_for('pos_add', pid=p['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn" aria-label="{{ _('One more') }}: {{ p['name'] }}" title="{{ _('One more') }}">+</button></form>
+                <form method="post" action="{{ url_for('pos_remove', pid=p['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn x" aria-label="{{ _('Remove') }}: {{ p['name'] }}" title="{{ _('Remove') }}">✕</button></form>
               </span>
             </div>
-            {% if sh %}<span class="oosbadge">Out of stock: need {{ sh['need'] }}, have {{ sh['stock'] }}</span>{% endif %}
+            {% if sh %}<span class="oosbadge">{{ _('Out of stock: need {need}, have {stock}', need=sh['need'], stock=sh['stock']) }}</span>{% endif %}
           </li>
         {% endfor %}
         {% for s, qty in cart_sets %}
@@ -37,45 +37,45 @@
           <li class="line {{ 'oos' if sshort }}" data-key="s{{ s['id'] }}" data-qty="{{ qty }}">
             <div class="l-main"><span class="l-name">{{ s['name'] }}</span><span class="l-total">{{ (s['unit_price'] * qty) | money }}</span></div>
             <div class="l-sub">
-              <span>{{ s['unit_price'] | money }} set{% if s['price'] is none %} (parts total){% endif %}</span>
+              <span>{{ _('{price} set', price=s['unit_price'] | money) }}{% if s['price'] is none %} {{ _('(parts total)') }}{% endif %}</span>
               <span class="qtybox">
-                <form method="post" action="{{ url_for('pos_dec_set', sid=s['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn" aria-label="One fewer {{ s['name'] }}" title="One fewer">−</button></form>
+                <form method="post" action="{{ url_for('pos_dec_set', sid=s['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn" aria-label="{{ _('One fewer') }}: {{ s['name'] }}" title="{{ _('One fewer') }}">−</button></form>
                 <span class="qn">{{ qty }}</span>
-                <form method="post" action="{{ url_for('pos_add_set_items', sid=s['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn" aria-label="One more {{ s['name'] }}" title="One more">+</button></form>
-                <form method="post" action="{{ url_for('pos_remove_set', sid=s['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn x" aria-label="Remove {{ s['name'] }}" title="Remove">✕</button></form>
+                <form method="post" action="{{ url_for('pos_add_set_items', sid=s['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn" aria-label="{{ _('One more') }}: {{ s['name'] }}" title="{{ _('One more') }}">+</button></form>
+                <form method="post" action="{{ url_for('pos_remove_set', sid=s['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn x" aria-label="{{ _('Remove') }}: {{ s['name'] }}" title="{{ _('Remove') }}">✕</button></form>
               </span>
             </div>
             {% for sh in sshort %}
-              <span class="oosbadge">{{ sh['name'] }}: need {{ sh['need'] }}, have {{ sh['stock'] }}</span>
+              <span class="oosbadge">{{ _('{name}: need {need}, have {stock}', name=sh['name'], need=sh['need'], stock=sh['stock']) }}</span>
             {% endfor %}
           </li>
         {% endfor %}
       </ol>
 
       <div class="paper-sum">
-        <div class="paper-total"><span>Total</span><span class="grand" id="cart-total">{{ goods_total | money }}</span></div>
+        <div class="paper-total"><span>{{ _('Total') }}</span><span class="grand" id="cart-total">{{ goods_total | money }}</span></div>
         {% if pays %}
-          <div class="paper-row"><span>Paid</span><span>{{ paid | money }}</span></div>
+          <div class="paper-row"><span>{{ _('Paid') }}</span><span>{{ paid | money }}</span></div>
           {% if balance > 0 %}
-            <div class="paper-row due"><span>Still to pay</span><span>{{ balance | money }}</span></div>
+            <div class="paper-row due"><span>{{ _('Still to pay') }}</span><span>{{ balance | money }}</span></div>
           {% elif change > 0 %}
-            <div class="paper-row okrow"><span>Change</span><span>{{ change | money }}</span></div>
+            <div class="paper-row okrow"><span>{{ _('Change') }}</span><span>{{ change | money }}</span></div>
           {% endif %}
         {% endif %}
       </div>
 
       {% if short or cart_errors %}
         <div class="shortrow">
-          {% for err in cart_errors %}<div class="serr">{{ err }}</div>{% endfor %}
+          {% for err in cart_errors %}<div class="serr">{{ err | tr }}</div>{% endfor %}
           {% for sh in short.values() %}
-            <div>{{ sh['name'] }}: the cart needs {{ sh['need'] }}, only {{ sh['stock'] }} in stock. Lower the quantity or remove it to sell.</div>
+            <div>{{ _('{name}: the cart needs {need}, only {stock} in stock. Lower the quantity or remove it to sell.', name=sh['name'], need=sh['need'], stock=sh['stock']) }}</div>
           {% endfor %}
         </div>
       {% endif %}
     {% else %}
       <div class="paper-empty">
-        <span class="big">Nothing rung up yet</span>
-        Tap a product or scan a barcode.
+        <span class="big">{{ _('Nothing rung up yet') }}</span>
+        {{ _('Tap a product or scan a barcode.') }}
       </div>
     {% endif %}
   </div>
@@ -84,116 +84,133 @@
     <input type="checkbox" id="pay-modal" class="modal-toggle" {% if open_pay %}checked{% endif %}>
     <div class="paybar no-print">
       {% if short or cart_errors %}
-        <span class="btn big off" title="Fix the out-of-stock lines first">Can't sell: out of stock</span>
+        <span class="btn big off" title="{{ _('Fix the out-of-stock lines first') }}">{{ _("Can't sell: out of stock") }}</span>
       {% else %}
         <label for="pay-modal" class="btn big" tabindex="0"
-               onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">Take payment</label>
+               onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">{{ _('Take payment') }}</label>
       {% endif %}
       <form method="post" action="{{ url_for('pos_clear', q=q or None, cat=cat or None) }}" class="fx" data-confirm="1">
 {{ csrf_field }}
-        <button class="btn ghost" title="Empty the cart">Clear</button>
+        <button class="btn ghost" title="{{ _('Empty the cart') }}">{{ _('Clear') }}</button>
       </form>
     </div>
 
-    <div class="modal-backdrop">
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pay-title">
-        <div class="modal-head">
-          <h2 id="pay-title">Payment</h2>
-          <label for="pay-modal" class="modal-x" title="Close" aria-label="Close">✕</label>
+    {# Payment panel: slides over the till column. The method buttons ARE the payment:
+       type an amount (or leave it empty for the rest) and tap how they paid. #}
+    <label for="pay-modal" class="pay-scrim" aria-hidden="true"></label>
+    <section class="paysheet" role="dialog" aria-labelledby="pay-title">
+      <header class="ps-head">
+        <label for="pay-modal" class="ps-close" tabindex="0" title="{{ _('Back to the cart') }}" aria-label="{{ _('Back to the cart') }}"
+               onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </label>
+        <h2 id="pay-title">{{ _('Payment') }}</h2>
+        <span class="ps-items">{{ _('{n} item' if n_items == 1 else '{n} items', n=n_items) }}</span>
+      </header>
+
+      <div class="ps-body">
+        <script type="application/json" id="pay-data">{{ pays | tojson }}</script>
+        <div class="ps-due" id="ps-due" data-state="{{ 'change' if change > 0 else 'done' if pays and balance <= 0 else 'due' }}" aria-live="polite">
+          <span class="ps-due-label" id="ps-due-label">{% if change > 0 %}{{ _('Change to give') }}{% elif pays and balance <= 0 %}{{ _('Paid in full') }}{% else %}{{ _('To pay') }}{% endif %}</span>
+          <span class="ps-due-amt" id="ps-due-amt">{{ (change if change > 0 else balance) | money }}</span>
+          <span class="ps-due-sub" id="ps-due-sub">{{ _('Total') }} <b id="t-total">{{ total | money }}</b>{% if paid > 0 %} · {{ _('Paid') }} <b>{{ paid | money }}</b>{% endif %}</span>
         </div>
 
-        <div class="modal-body">
-          <script type="application/json" id="pay-data">{{ pays | tojson }}</script>
-          <table class="pays plain" id="pay-lines"{% if not pays %} hidden{% endif %}>
-            <tr><th>Method</th><th class="num">Amount</th><th></th></tr>
-            {% for pay in pays %}
-              <tr>
-                <td>{{ PAY_METHODS.get(pay['method'], pay['method']) }}
-                  {% if pay.get('note') %}<div class="paynote">{{ pay['note'] }}</div>{% endif %}
-                  {% if pay['method'] in NOTE_KEYS and not pay.get('note') %}<div class="paynote miss">Note missing</div>{% endif %}</td>
-                <td class="num">{{ pay['amount'] | money }}</td>
-                <td>
-                  <form method="post" action="{{ url_for('pos_pay_remove', idx=loop.index0, open=1, q=q or None, cat=cat or None) }}" class="inline fx">
+        <form method="post" action="{{ url_for('pos_pay', open=1, q=q or None, cat=cat or None) }}" class="payform ps-entry" id="pay-form">
 {{ csrf_field }}
-                    <button class="icon-btn" data-api="{{ url_for('pos_api_pay_remove', idx=loop.index0) }}" title="Remove this payment" aria-label="Remove this payment">✕</button>
-                  </form>
-                </td>
-              </tr>
+          <label class="ps-amount">
+            <span class="ps-amount-label">{{ _('Amount') }}</span>
+            <input name="amount" id="pay-amount" type="text" inputmode="numeric" autocomplete="off" spellcheck="false"
+                   placeholder="{{ '{:,}'.format(balance | int) if balance > 0 else '' }}" aria-describedby="ps-tip">
+            <span class="ps-cur" aria-hidden="true">{{ CURRENCY }}</span>
+          </label>
+          <input name="note" id="pay-note" class="paynote-input" type="text" autocomplete="off" maxlength="300"
+                 placeholder="{{ _('Leasing app / provider (required)') }}" aria-label="{{ _('Payment note') }}" hidden>
+          <div class="ps-methods" role="group" aria-label="{{ _('Payment method') }}">
+            {% for pm in pay_methods %}
+              <button class="ps-method" name="method" value="{{ pm['key'] }}" data-api="{{ url_for('pos_api_pay') }}"
+                      {% if pm['requires_note'] %}data-note="1"{% endif %}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  {% if pm['key'] == 'cash' %}<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9.5v.01M18 14.5v.01"/>
+                  {% elif pm['key'] == 'card' %}<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19M6.5 15h4"/>
+                  {% elif pm['key'] == 'bank' %}<path d="M3 10l9-5.5L21 10M5 10v7.5M9.5 10v7.5M14.5 10v7.5M19 10v7.5M3 20h18"/>
+                  {% elif pm['key'] == 'mobile' %}<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>
+                  {% elif pm['key'] == 'leasing' %}<rect x="3.5" y="4.5" width="17" height="16" rx="2"/><path d="M3.5 9.5h17M8 2.5v4M16 2.5v4M8 14h3M8 17h6"/>
+                  {% else %}<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>{% endif %}
+                </svg>
+                <span class="pm-label">{{ pm['label'] | tr }}</span>
+                {% if pm['commission_mode'] == 'SURCHARGE' and pm['commission_percent'] %}<span class="pm-fee">+{{ pm['commission_percent'] | round(1) }}%</span>{% endif %}
+              </button>
             {% endfor %}
-          </table>
-          <p class="muted small" id="pay-empty"{% if pays %} hidden{% endif %}>Add one payment, or split the total across several methods.</p>
-
-          <form method="post" action="{{ url_for('pos_pay', open=1, q=q or None, cat=cat or None) }}" class="payform pay-entry" id="pay-form">
-{{ csrf_field }}
-            <select name="method" id="pay-method" aria-label="Payment method">
-              {% for pm in pay_methods %}
-                <option value="{{ pm['key'] }}"{% if pm['requires_note'] %} data-note="1"{% endif %}>{{ pm['label'] }}</option>
-              {% endfor %}
-            </select>
-            <input name="amount" id="pay-amount" class="amount" type="text" inputmode="decimal"
-                   autocomplete="off" spellcheck="false" placeholder="Amount" aria-label="Amount">
-            <input name="note" id="pay-note" class="paynote-input" type="text" autocomplete="off"
-                   maxlength="300" placeholder="Leasing app / provider (required)" aria-label="Payment note" hidden>
-            <div class="pay-actions">
-              <button class="btn ghost" data-api="{{ url_for('pos_api_pay') }}">Add payment</button>
-              <button class="btn ghost" formaction="{{ url_for('pos_pay_exact', open=1, q=q or None, cat=cat or None) }}"
-                      data-api="{{ url_for('pos_api_pay_exact') }}">Pay the rest</button>
-            </div>
-          </form>
-
-          <p class="flash error" id="pay-error" hidden></p>
-
-          <div class="sums">
-            <div class="payrow"><span>Goods</span><span id="t-goods">{{ goods_total | money }}</span></div>
-            <form method="post" action="{{ url_for('pos_vat') }}" class="vatform{% if vat %} on{% endif %}" id="vat-form">
-{{ csrf_field }}
-              <label class="payrow vatrow">
-                <span class="vatbox"><input type="checkbox" name="vat" value="1" {% if vat %}checked{% endif %}> VAT {{ VAT_PERCENT | round | int }}%</span>
-                <span id="t-vat">{% if vat %}{{ vat | money }}{% endif %}</span>
-              </label>
-            </form>
-            <div class="payrow"{% if not surcharge %} hidden{% endif %}><span>Surcharge</span><span id="t-fee">{{ surcharge | money }}</span></div>
-            <div class="payrow total"><span>Total</span><span class="grand" id="t-total">{{ total | money }}</span></div>
-            <div class="payrow"{% if paid <= 0 %} hidden{% endif %}><span>Paid</span><span id="t-paid">{{ paid | money }}</span></div>
-            <div class="payrow due"{% if balance <= 0 %} hidden{% endif %}><span>Still to pay</span><span id="t-balance">{{ balance | money }}</span></div>
-            <div class="payrow okrow"{% if change <= 0 %} hidden{% endif %}><span>Change to give</span><span id="t-change">{{ change | money }}</span></div>
           </div>
-        </div>
+          <div class="ps-quick" id="pay-quick" role="group" aria-label="{{ _('Cash the customer hands over') }}"></div>
+          <p class="ps-tip" id="ps-tip">{{ _('Type what they give, or leave it empty for the rest - then tap how they paid. Enter = cash.') }}</p>
+        </form>
 
-        <div class="modal-foot">
-          <form method="post" action="{{ url_for('pos_checkout') }}" class="custform" id="cust-form">
+        <p class="flash error" id="pay-error" hidden></p>
+
+        <table class="pays plain" id="pay-lines"{% if not pays %} hidden{% endif %}>
+          {% for pay in pays %}
+            <tr>
+              <td><span class="pay-tick" aria-hidden="true">✓</span>{{ PAY_METHODS.get(pay['method'], pay['method']) }}
+                {% if pay.get('note') %}<div class="paynote">{{ pay['note'] }}</div>{% endif %}
+                {% if pay['method'] in NOTE_KEYS and not pay.get('note') %}<div class="paynote miss">{{ _('Note missing') }}</div>{% endif %}</td>
+              <td class="num">{{ pay['amount'] | money }}</td>
+              <td>
+                <form method="post" action="{{ url_for('pos_pay_remove', idx=loop.index0, open=1, q=q or None, cat=cat or None) }}" class="inline fx">
 {{ csrf_field }}
-            <div class="custrow">
-              <input name="customer_phone" id="cust-phone" class="custphone" type="tel" inputmode="tel"
-                     autocomplete="off" spellcheck="false" maxlength="20" placeholder="Customer phone"
-                     aria-label="Customer phone" value="{{ customer.phone or '' }}">
-              <input name="customer_note" id="cust-note" type="text" autocomplete="off"
-                     maxlength="300" placeholder="Note (optional)" aria-label="Note" value="{{ customer.note or '' }}">
-            </div>
-            <div class="foot-actions">
-              <label for="pay-modal" class="btn ghost big">Back</label>
-              <button class="btn big" {% if balance > 0 or not pays %}disabled{% endif %}>Complete sale</button>
-            </div>
+                  <button class="icon-btn" data-api="{{ url_for('pos_api_pay_remove', idx=loop.index0) }}" title="{{ _('Remove this payment') }}" aria-label="{{ _('Remove this payment') }}">✕</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </table>
+        <p id="pay-empty" hidden></p>
+
+        <div class="sums">
+          <div class="payrow"><span>{{ _('Goods') }}</span><span id="t-goods">{{ goods_total | money }}</span></div>
+          <form method="post" action="{{ url_for('pos_vat') }}" class="vatform{% if vat %} on{% endif %}" id="vat-form">
+{{ csrf_field }}
+            <label class="payrow vatrow">
+              <span class="vatbox"><input type="checkbox" name="vat" value="1" {% if vat %}checked{% endif %}> {{ _('VAT') }} {{ VAT_PERCENT | round | int }}%</span>
+              <span id="t-vat">{% if vat %}{{ vat | money }}{% endif %}</span>
+            </label>
           </form>
+          <div class="payrow"{% if not surcharge %} hidden{% endif %}><span>{{ _('Surcharge') }}</span><span id="t-fee">{{ surcharge | money }}</span></div>
         </div>
       </div>
-    </div>
+
+      <footer class="ps-foot">
+        <form method="post" action="{{ url_for('pos_checkout') }}" class="custform" id="cust-form">
+{{ csrf_field }}
+          <div class="custrow">
+            <input name="customer_phone" id="cust-phone" class="custphone" type="tel" inputmode="tel"
+                   autocomplete="off" spellcheck="false" maxlength="20" placeholder="{{ _('Customer phone') }}"
+                   aria-label="{{ _('Customer phone') }}" value="{{ customer.phone or '' }}">
+            <input name="customer_note" id="cust-note" type="text" autocomplete="off"
+                   maxlength="300" placeholder="{{ _('Note (optional)') }}" aria-label="{{ _('Note') }}" value="{{ customer.note or '' }}">
+          </div>
+          <button class="btn big ps-complete" id="complete-btn" {% if balance > 0 or not pays %}disabled{% endif %}>
+            {{ _('Complete sale') }} <kbd aria-hidden="true">↵</kbd></button>
+        </form>
+      </footer>
+    </section>
 
     <a class="mbar" href="#till">
-      <span class="m-count">{{ n_items }} item{{ '' if n_items == 1 else 's' }}</span>
+      <span class="m-count">{{ _('{n} item' if n_items == 1 else '{n} items', n=n_items) }}</span>
       <span class="m-total">{{ goods_total | money }}</span>
-      <span class="m-go">Review</span>
+      <span class="m-go">{{ _('Review') }}</span>
     </a>
   {% endif %}
 
   {% if has_cart or held %}
   <div class="till-section">
-    <h2>Held carts</h2>
+    <h2>{{ _('Held carts') }}</h2>
     {% if has_cart %}
     <form method="post" action="{{ url_for('pos_hold', q=q or None, cat=cat or None) }}" class="holdform fx">
 {{ csrf_field }}
-      <input name="label" placeholder="Name it: customer, till…" autocomplete="off" aria-label="Held cart name">
-      <button class="btn ghost">Hold this cart</button>
+      <input name="label" placeholder="{{ _('Name it: customer, till…') }}" autocomplete="off" aria-label="{{ _('Held cart name') }}">
+      <button class="btn ghost">{{ _('Hold this cart') }}</button>
     </form>
     {% endif %}
     {% if held %}
@@ -202,13 +219,13 @@
           <li>
             <span class="h-label">{{ h['label'] }}</span>
             <span class="h-when">{{ h['created_at'][5:16] if h['created_at'] else '' }}</span>
-            <form method="post" action="{{ url_for('pos_hold_resume', hid=h['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="btn tiny ghost">Resume</button></form>
-            <form method="post" action="{{ url_for('pos_hold_delete', hid=h['id'], q=q or None, cat=cat or None) }}" class="fx" data-confirm="1">{{ csrf_field }}<button class="btn tiny danger" aria-label="Delete held cart {{ h['label'] }}">Delete</button></form>
+            <form method="post" action="{{ url_for('pos_hold_resume', hid=h['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="btn tiny ghost">{{ _('Resume') }}</button></form>
+            <form method="post" action="{{ url_for('pos_hold_delete', hid=h['id'], q=q or None, cat=cat or None) }}" class="fx" data-confirm="1">{{ csrf_field }}<button class="btn tiny danger" aria-label="{{ _('Delete') }}: {{ h['label'] }}">{{ _('Delete') }}</button></form>
           </li>
         {% endfor %}
       </ul>
     {% elif has_cart %}
-      <p class="muted small">Park this cart to serve someone else, then resume it later.</p>
+      <p class="muted small">{{ _('Park this cart to serve someone else, then resume it later.') }}</p>
     {% endif %}
   </div>
   {% endif %}

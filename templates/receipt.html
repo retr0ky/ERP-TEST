@@ -13,31 +13,32 @@
         </div>
       {% endif %}
     </header>
-    {% if sale['voided_at'] %}<div class="void-stamp" aria-hidden="true">VOID</div>{% endif %}
+    {% if sale['voided_at'] %}<div class="void-stamp" aria-hidden="true">{{ _('VOID') }}</div>
+    {% elif sale['refunded'] and not can_refund %}<div class="void-stamp" aria-hidden="true">{{ _('REFUNDED') }}</div>{% endif %}
 
-    <table class="plain">
-      <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Total</th></tr></thead>
+    <table class="plain rc-items">
+      <thead><tr><th>{{ _('Item') }}</th><th class="num">{{ _('Qty') }}</th><th class="num">{{ _('Price') }}</th><th class="num">{{ _('Total') }}</th></tr></thead>
       <tbody>
       {% for it in items %}
-        <tr>
-          <td>{{ it['name'] }}</td>
-          <td class="num">{{ it['qty'] }}</td>
-          <td class="num">{{ it['price'] | money }}</td>
+        <tr class="it-row">
+          <td>{{ it['name'] }}{% if returned.get(it['id']) %}<div class="paynote">{{ _('{n} returned', n=returned[it['id']]) }}</div>{% endif %}</td>
+          <td class="num it-q">{{ it['qty'] }}</td>
+          <td class="num it-p">{{ it['price'] | money }}</td>
           <td class="num">{{ it['line_total'] | money }}</td>
         </tr>
       {% endfor %}
-      <tr class="sumrow first"><td colspan="3">Goods</td><td class="num">{{ (sale['total'] - surcharge - vat) | money }}</td></tr>
+      <tr class="sumrow first"><td colspan="3">{{ _('Goods') }}</td><td class="num">{{ (sale['total'] - surcharge - vat) | money }}</td></tr>
       {% if vat %}
-        <tr class="sumrow"><td colspan="3">VAT {{ VAT_PERCENT | round | int }}%</td><td class="num">{{ vat | money }}</td></tr>
+        <tr class="sumrow"><td colspan="3">{{ _('VAT') }} {{ VAT_PERCENT | round | int }}%</td><td class="num">{{ vat | money }}</td></tr>
       {% endif %}
       {% if surcharge %}
-        <tr class="sumrow"><td colspan="3">Surcharge</td><td class="num">{{ surcharge | money }}</td></tr>
+        <tr class="sumrow"><td colspan="3">{{ _('Surcharge') }}</td><td class="num">{{ surcharge | money }}</td></tr>
       {% endif %}
-      <tr class="sumrow grand-row"><td colspan="3">Total</td><td class="num">{{ sale['total'] | money }}</td></tr>
+      <tr class="sumrow grand-row"><td colspan="3">{{ _('Total') }}</td><td class="num">{{ sale['total'] | money }}</td></tr>
       </tbody>
     </table>
 
-    <h2>Payment</h2>
+    <h2>{{ _('Payment') }}</h2>
     <table class="plain">
       <tbody>
       {% for pay in pays %}
@@ -47,30 +48,54 @@
           <td class="num">{{ pay['amount'] | money }}</td>
         </tr>
       {% endfor %}
-      <tr class="sumrow first"><td>Paid</td><td class="num">{{ sale['paid'] | money }}</td></tr>
+      <tr class="sumrow first"><td>{{ _('Paid') }}</td><td class="num">{{ sale['paid'] | money }}</td></tr>
       {% if sale['change'] > 0 %}
-        <tr class="sumrow"><td>Change</td><td class="num">{{ sale['change'] | money }}</td></tr>
+        <tr class="sumrow"><td>{{ _('Change') }}</td><td class="num">{{ sale['change'] | money }}</td></tr>
       {% endif %}
       </tbody>
     </table>
-    <p class="r-thanks">Thank you</p>
+    {% if refunds %}
+    <h2>{{ _('Refunds') }}</h2>
+    <table class="plain">
+      <tbody>
+      {% for rf in refunds %}
+        <tr>
+          <td>{{ rf['created_at'] }} · {{ PAY_METHODS.get(rf['method'], rf['method']) }}
+            {% if rf['reason'] %}<div class="paynote">{{ rf['reason'] }}</div>{% endif %}
+            <div class="paynote">{{ _('by {who}', who=rf['actor'] or '?') }}{% if not rf['restocked'] %} · {{ _('not restocked') }}{% endif %}</div></td>
+          <td class="num">−{{ rf['amount'] | money }}</td>
+        </tr>
+      {% endfor %}
+      <tr class="sumrow first"><td>{{ _('Net after refunds') }}</td><td class="num">{{ (sale['total'] - sale['refunded']) | money }}</td></tr>
+      </tbody>
+    </table>
+    {% endif %}
+    <p class="r-thanks">{{ _('Thank you') }}</p>
   </article>
 
   <aside class="receipt-side no-print">
-    <button class="btn big" onclick="window.print()">Print receipt</button>
-    <a class="btn ghost" href="{{ url_for('pos') }}">New sale</a>
-    <a class="btn ghost" href="{{ url_for('sales') }}">All sales</a>
-    {% if is_admin and not sale['voided_at'] %}
+    <button class="btn big" onclick="window.print()">{{ _('Print receipt') }}</button>
+    {% if not sale['voided_at'] and (can_refund or not sale['refunded']) %}
+    <a class="btn" href="{{ url_for('warranty', sale_id=sale['id']) }}">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+      {{ _('Warranty card') }}</a>
+    {% endif %}
+    <a class="btn ghost" href="{{ url_for('pos') }}">{{ _('New sale') }}</a>
+    <a class="btn ghost" href="{{ url_for('sales') }}">{{ _('All sales') }}</a>
+    {% if can_refund %}
+    <a class="btn ghost" href="{{ url_for('sale_refund', sale_id=sale['id']) }}">{{ _('Refund…') }}</a>
+    {% endif %}
+    {% if is_admin and not sale['voided_at'] and not sale['refunded'] %}
     <form method="post" action="{{ url_for('sale_void', sale_id=sale['id']) }}" data-confirm="1">
 {{ csrf_field }}
-      <button class="btn danger">Void sale</button>
+      <button class="btn danger">{{ _('Void sale') }}</button>
     </form>
     {% endif %}
     {% if sale['voided_at'] %}
-      <div class="flash error voided" role="status">VOIDED {{ sale['voided_at'] }} by {{ sale['voided_by'] or '?' }}. The stock went back on the shelf and this sale is not counted in takings.</div>
+      <div class="flash error voided" role="status">{{ _('VOIDED {when} by {who}. The stock went back on the shelf and this sale is not counted in takings.', when=sale['voided_at'], who=sale['voided_by'] or '?') }}</div>
     {% endif %}
     {% if commission %}
-      <p class="note">Card fees on this sale: {{ commission | money }}{% if surcharge %} ({{ surcharge | money }} paid by the customer){% endif %}.</p>
+      <p class="note">{{ _('Card fees on this sale: {fee}', fee=commission | money) }}{% if surcharge %} {{ _('({fee} paid by the customer)', fee=surcharge | money) }}{% endif %}.</p>
     {% endif %}
   </aside>
 </div>

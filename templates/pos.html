@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Sell{% endblock %}
+{% block title %}{{ _('Sell') }}{% endblock %}
 {% block mainclass %}pos-main{% endblock %}
 {% block flashes %}{% endblock %}
 {% macro tile(url, name, meta, price, stock_text, cls='', stock_cls='') %}
@@ -15,61 +15,90 @@
 {% block content %}
 {% set GRID_MAX = 200 %}
 <div class="pos">
-  <section class="catalog" aria-label="Products">
+  <section class="catalog" aria-label="{{ _('Products') }}">
     <div class="finder no-print">
       <label class="search-field">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input id="pos-q" type="search" value="{{ q }}" autocomplete="off" spellcheck="false" autofocus
-               placeholder="Search or scan a product" aria-label="Search or scan products">
-        <span class="hint" aria-hidden="true"><kbd>Enter</kbd> adds</span>
+               placeholder="{{ _('Search or scan a product') }}" aria-label="{{ _('Search or scan products') }}">
+        <span class="hint" aria-hidden="true"><kbd>{{ _('Enter') }}</kbd> {{ _('adds') }}</span>
       </label>
-      <div class="chips" id="cat-chips" role="toolbar" aria-label="Categories">
-        <button type="button" class="chip {{ 'on' if not cat }}" data-cat="" data-name="All products">All</button>
+      <div class="chips" id="cat-chips" role="toolbar" aria-label="{{ _('Categories') }}"{% if home %} hidden{% endif %}>
+        <button type="button" class="chip back" data-cat="" data-name="{{ _('Categories') }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>{{ _('Categories') }}</button>
+        {% if sets %}<button type="button" class="chip {{ 'on' if shelf }}" data-cat="sets" data-name="{{ _('Sets') }}">{{ _('Sets') }} <span class="n">{{ sets | length }}</span></button>{% endif %}
         {% for c in categories %}
           <button type="button" class="chip {{ 'on' if cat == c['id'] }}" data-cat="{{ c['id'] }}"
-                  data-name="{{ c['name'] }}">{{ c['name'] }} <span class="n">{{ c['stock'] }}</span></button>
+                  data-name="{{ c['name'] | tr }}">{{ c['name'] | tr }} <span class="n">{{ c['n'] }}</span></button>
         {% endfor %}
       </div>
     </div>
 
-    {% macro setblock() %}
-    <div id="set-wrap"{% if not sets or cat %} hidden{% endif %}>
-      <h2 class="shelf-h">Sets <span class="muted" id="set-count">{{ sets | length }}</span></h2>
-      <div class="tiles" id="set-grid">
-        {% for s in sets %}
-          {{ tile(url_for('pos_add_set_items', sid=s['id'], q=q or None, cat=cat or None),
-                  s['name'], s['components'] | map(attribute='name') | join(' + '),
-                  s['unit_price'] | money,
-                  ('short: ' ~ (s.short | join(', '))) if s.short else (s.available ~ ' ready'),
-                  'set' ~ (' oos' if s.short else '')) }}
+    <div id="home"{% if not home %} hidden{% endif %}>
+      <h2 class="shelf-h">{{ _('Categories') }}</h2>
+      <div class="cats" id="cat-cards">
+        {% if sets %}
+        <button type="button" class="cat-card is-sets" data-cat="sets" data-name="{{ _('Sets') }}">
+          <span class="c-name">{{ _('Sets') }}</span>
+          <span class="c-meta">{{ _('{n} bundle' if sets | length == 1 else '{n} bundles', n=sets | length) }}</span>
+        </button>
+        {% endif %}
+        {% for c in categories %}
+        <button type="button" class="cat-card{{ ' is-empty' if not c['n'] }}" data-cat="{{ c['id'] }}" data-name="{{ c['name'] | tr }}">
+          <span class="c-name">{{ c['name'] | tr }}</span>
+          <span class="c-meta">{{ _('{n} product' if c['n'] == 1 else '{n} products', n=c['n']) }}{% if c['n'] %} · {{ _('{n} in stock', n=c['stock']) }}{% endif %}</span>
+        </button>
         {% endfor %}
       </div>
+      {% if not categories and not sets %}
+      <div class="empty">
+        <p>{{ _('No categories yet. Search above, or sort your products into categories.') }}</p>
+        <p><a class="btn ghost" href="{{ url_for('inventory') }}">{{ _('Open inventory') }}</a></p>
+      </div>
+      {% endif %}
     </div>
-    {% endmacro %}
-    {% if not q %}{{ setblock() }}{% endif %}
 
-    <h2 class="shelf-h" id="grid-head"><span id="grid-title">{% if q %}Results for “{{ q }}”{% elif cat %}{{ browse_title }}{% else %}All products{% endif %}</span>
-      <span class="muted" id="grid-count">{{ products | length }}</span></h2>
-    <div class="tiles" id="grid">
-      {% for p in products[:GRID_MAX] %}
-        {% set out = p['qty'] <= 0 %}
-        {{ tile(url_for('pos_add', pid=p['id'], q=q or None, cat=cat or None),
-                p['name'], p['category'] or '',
-                p['price'] | money,
-                'Out of stock' if out else (p['qty'] ~ ' left'),
-                'oos' if out else '',
-                'low' if (not out and p['qty'] <= p['low_stock_at']) else '') }}
-      {% endfor %}
-    </div>
-    <p class="grid-more" id="grid-more"{% if products | length <= GRID_MAX %} hidden{% endif %}>Showing the first {{ GRID_MAX }}. Search or pick a category to narrow it down.</p>
-    {% if q %}{{ setblock() }}{% endif %}
-    <div class="empty" id="grid-empty"{% if products %} hidden{% endif %}>
-      <p id="grid-empty-text">{% if q %}No product matches “{{ q }}”.{% else %}No products here yet.{% endif %}</p>
-      <p><a class="btn ghost" href="{{ url_for('product_new') }}">Add a product</a></p>
+    <div id="shelf"{% if home %} hidden{% endif %}>
+      {% macro setblock(show) %}
+      <div id="set-wrap"{% if not show %} hidden{% endif %}>
+        <h2 class="shelf-h">{{ _('Sets') }} <span class="muted" id="set-count">{{ sets | length }}</span></h2>
+        <div class="tiles" id="set-grid">
+          {% for s in sets %}
+            {{ tile(url_for('pos_add_set_items', sid=s['id'], q=q or None), s['name'],
+                    s['components'] | map(attribute='name') | join(' + '),
+                    s['unit_price'] | money,
+                    _('short: {names}', names=s.short | join(', ')) if s.short else _('{n} ready', n=s.available),
+                    'set' ~ (' oos' if s.short else '')) }}
+          {% endfor %}
+        </div>
+      </div>
+      {% endmacro %}
+      {% if shelf %}{{ setblock(sets) }}{% endif %}
+      <div id="prod-wrap"{% if shelf %} hidden{% endif %}>
+        <h2 class="shelf-h" id="grid-head"><span id="grid-title">{% if q %}{{ _('Results for “{q}”', q=q) }}{% else %}{{ cat_name | tr }}{% endif %}</span>
+          <span class="muted" id="grid-count">{{ products | length }}</span></h2>
+        <div class="tiles" id="grid">
+          {% for p in products[:GRID_MAX] %}
+            {% set out = p['qty'] <= 0 %}
+            {{ tile(url_for('pos_add', pid=p['id'], q=q or None, cat=cat if cat is not none else None),
+                    p['name'], p['category'] or '',
+                    p['price'] | money,
+                    _('Out of stock') if out else _('{n} left', n=p['qty']),
+                    'oos' if out else '',
+                    'low' if (not out and p['qty'] <= p['low_stock_at']) else '') }}
+          {% endfor %}
+        </div>
+        <p class="grid-more" id="grid-more"{% if products | length <= GRID_MAX %} hidden{% endif %}>{{ _('Showing the first {n}. Search to narrow it down.', n=GRID_MAX) }}</p>
+      </div>
+      {% if not shelf %}{{ setblock(q and sets) }}{% endif %}
+      <div class="empty" id="grid-empty"{% if products or shelf or home or (q and sets) %} hidden{% endif %}>
+        <p id="grid-empty-text">{% if q %}{{ _('No product matches “{q}”.', q=q) }}{% else %}{{ _('Nothing in {name} yet.', name=cat_name | tr) }}{% endif %}</p>
+        <p><a class="btn ghost" href="{{ url_for('product_new') }}">{{ _('Add a product') }}</a></p>
+      </div>
     </div>
   </section>
 
-  <aside class="till" id="till" aria-label="Current sale">
+  <aside class="till" id="till" aria-label="{{ _('Current sale') }}">
     {% include "_cart_panel.html" %}
   </aside>
 </div>
@@ -80,11 +109,22 @@
 const CSRF = {{ csrf_token | tojson }};
 const isPhone = () => matchMedia('(max-width: 860px)').matches;
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const parseMoney = (s) => { const n = parseFloat(String(s || '').replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; };
+const T = {{ {
+  'added': _('Added'), 'offline': _('Could not reach the server. The cart is unchanged.'),
+  'failed': _('Request failed. The cart is unchanged.'), 'searchFailed': _('Search failed. Check the connection and try again.'),
+  'noSets': _('No sets yet.'), 'outOfStock': _('Out of stock'), 'left': _('{n} left'), 'ready': _('{n} ready'), 'short': _('short: {names}'),
+  'results': _('Results for “{q}”'), 'noMatch': _('No product matches “{q}”.'), 'nothingIn': _('Nothing in {name} yet.'),
+  'nothingMatches': _('Nothing matches “{q}”.'), 'products': _('Products'),
+  'wrong': _('Something went wrong.'), 'unreachable': _('Could not reach the server.'), 'noteMissing': _('Note missing'),
+  'method': _('Method'), 'amount': _('Amount'), 'removePay': _('Remove this payment'),
+  'toPay': _('To pay'), 'changeGive': _('Change to give'), 'paidFull': _('Paid in full'), 'total': _('Total'), 'paid': _('Paid')
+} | tojson }};
+const fill = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
+const parseMoney = (s) => { const n = parseInt(String(s || '').replace(/[^0-9\-]/g, ''), 10); return isFinite(n) ? n : 0; };
 
 /* Count a money element from its old value to the new one. */
 function countTo(el, from, to) {
-  if (!el || calm() || Math.abs(to - from) < 0.005) { if (el) el.textContent = ERP.money(to); return; }
+  if (!el || calm() || to === from) { if (el) el.textContent = ERP.money(to); return; }
   const t0 = performance.now(), dur = 380;
   el.classList.add('is-counting');
   (function step(now) {
@@ -104,7 +144,7 @@ async function erpFx(url, body, okMsg) {
     r = await fetch(url, { method: 'POST', body: body || new FormData(),
                            headers: { 'X-FX': '1', 'X-CSRF-Token': CSRF } });
     html = await r.text();
-  } catch (err) { ERP.toast('Could not reach the server. The cart is unchanged.', true); return null; }
+  } catch (err) { ERP.toast(T.offline, true); return null; }
   // Fast cashiers answer out of order. Only the newest response may paint the cart.
   if (mine !== fxSeq) return r;
   const old = document.getElementById('cart-panel');
@@ -128,7 +168,7 @@ async function erpFx(url, body, okMsg) {
     if (okMsg && isPhone()) ERP.toast(okMsg);
   } else if (!r.ok) {
     // Never location.reload() - that throws away the cart mid-sale. Report and keep it.
-    let msg = 'Request failed. The cart is unchanged.';
+    let msg = T.failed;
     try { const d = JSON.parse(html); if (d && d.error) msg = d.error; } catch (err) {}
     ERP.toast(msg, true);
   }
@@ -142,16 +182,21 @@ document.addEventListener('submit', function (e) {
   const tile = f.querySelector('.tile');
   let msg = null;
   if (tile) {
-    msg = 'Added ' + (tile.querySelector('.t-name') || {}).textContent;
+    msg = T.added + ': ' + (tile.querySelector('.t-name') || {}).textContent;
     tile.classList.remove('is-added'); void tile.offsetWidth; tile.classList.add('is-added');
   }
   f.classList.add('busy');
   erpFx(f.action, new FormData(f), msg).then(function () { f.classList.remove('busy'); });
 });
 
-/* ---- Catalogue: one search box filters the grid; Enter (or a scanner) adds the highlighted tile ---- */
+/* ---- Catalogue ----
+   Landing: category cards only. A card (or chip) opens that shelf; typing or scanning
+   searches everything, and Enter adds the highlighted tile. */
 (function () {
   const input = document.getElementById('pos-q');
+  const home = document.getElementById('home');
+  const shelf = document.getElementById('shelf');
+  const prodWrap = document.getElementById('prod-wrap');
   const grid = document.getElementById('grid');
   const setWrap = document.getElementById('set-wrap');
   const setGrid = document.getElementById('set-grid');
@@ -167,21 +212,17 @@ document.addEventListener('submit', function (e) {
   const addUrl = {{ url_for('pos_add', pid=0) | tojson }};
   const addSetUrl = {{ url_for('pos_add_set_items', sid=0) | tojson }};
   const LIMIT = 200;
-  let currentCat = {{ cat | tojson }};
-  let catName = {{ (browse_title if cat else 'All products') | tojson }};
+  // null = landing, 'sets' = the sets shelf, a number = a category (0 = no category)
+  let cat = {{ ('sets' if shelf else cat) | tojson }};
+  let catName = {{ cat_name | tr | tojson }};
   let timer = null, seq = 0, hl = 0;
-  const key = () => input.value.trim() + '|' + (currentCat || '');
+  const term = () => input.value.trim();
+  const key = () => term() + '|' + (cat == null ? '' : cat);
   let shown = key();
 
   function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
-  function qs() {
-    const a = [], t = input.value.trim();
-    if (t) a.push('q=' + encodeURIComponent(t));
-    if (currentCat) a.push('cat=' + currentCat);
-    return a.length ? '?' + a.join('&') : '';
-  }
   function tile(url, cls, name, meta, price, stock, stockCls) {
-    const f = el('form', 'fx'); f.method = 'post'; f.action = url + qs();
+    const f = el('form', 'fx'); f.method = 'post'; f.action = url;
     const b = el('button', 'tile' + cls); b.type = 'submit';
     b.append(el('span', 't-name', name), el('span', 't-meta', meta));
     const foot = el('span', 't-foot');
@@ -197,9 +238,9 @@ document.addEventListener('submit', function (e) {
       b.addEventListener('animationend', () => { b.classList.remove('tile-in'); b.style.animationDelay = ''; }, { once: true });
     });
   }
-  function paintSets(term) {
-    const words = term.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = currentCat ? [] : sets.filter((s) => {
+  function paintSets(words) {
+    if (!setWrap) return 0;
+    const hits = sets.filter((s) => {
       if (!words.length) return true;
       const hay = [s.name, s.description || ''].concat((s.components || []).map((c) => c.name)).join(' ').toLowerCase();
       return words.every((w) => hay.indexOf(w) >= 0);
@@ -208,9 +249,8 @@ document.addEventListener('submit', function (e) {
       const short = s.short && s.short.length;
       return tile(addSetUrl.replace(/\/0\/items$/, '/' + s.id + '/items'), ' set' + (short ? ' oos' : ''), s.name,
                   (s.components || []).map((c) => c.name).join(' + '), s.unit_price,
-                  short ? 'short: ' + s.short.join(', ') : s.available + ' ready', '');
+                  short ? fill(T.short, { names: s.short.join(', ') }) : fill(T.ready, { n: s.available }), '');
     }));
-    setWrap.hidden = !hits.length;
     if (setCount) setCount.textContent = hits.length;
     animateIn(setGrid);
     return hits.length;
@@ -220,56 +260,74 @@ document.addEventListener('submit', function (e) {
       const out = p.qty <= 0;
       const low = !out && p.low != null && p.qty <= p.low;
       return tile(addUrl.replace(/\/0$/, '/' + p.id), out ? ' oos' : '', p.name, p.category || '',
-                  p.amount, out ? 'Out of stock' : p.qty + ' left', low ? 'low' : '');
+                  p.amount, out ? T.outOfStock : fill(T.left, { n: p.qty }), low ? 'low' : '');
     }));
     animateIn(grid);
   }
-  // document order: while searching, sets sit below the products (see placeSets)
-  function tiles() { return [...document.querySelectorAll('#set-grid .tile, #grid .tile')].filter((b) => b.offsetParent); }
-  // Searching or scanning: products first, so Enter adds the exact product, not a set
-  // that merely contains it. Browsing: sets stay on top as quick-add buttons.
-  const gridHead = document.getElementById('grid-head');
-  function placeSets() {
-    if (input.value.trim()) more.after(setWrap); else gridHead.before(setWrap);
-  }
+  // while searching, products come before sets so a scan adds the exact product
+  function tiles() { return [...document.querySelectorAll('#grid .tile, #set-grid .tile')].filter((b) => b.offsetParent); }
   function paintHl() {
-    const list = tiles(), on = !!input.value.trim() && document.activeElement === input;
+    const list = tiles(), on = !!term() && document.activeElement === input;
     if (hl >= list.length) hl = Math.max(0, list.length - 1);
     list.forEach((b, i) => b.classList.toggle('hl', on && i === hl));
     if (on && list[hl]) list[hl].scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
   }
   function syncUrl() {
     const url = new URL(location.href);
-    const t = input.value.trim();
-    t ? url.searchParams.set('q', t) : url.searchParams.delete('q');
-    currentCat ? url.searchParams.set('cat', currentCat) : url.searchParams.delete('cat');
+    term() ? url.searchParams.set('q', term()) : url.searchParams.delete('q');
+    cat != null ? url.searchParams.set('cat', cat) : url.searchParams.delete('cat');
     url.searchParams.delete('browse');
     history.replaceState(null, '', url);
   }
+  function syncChips() {
+    chips.querySelectorAll('.chip').forEach((c) => {
+      const v = c.dataset.cat;
+      c.classList.toggle('on', !term() && v !== '' && String(cat) === v);
+    });
+  }
+  function showMode() {
+    const atHome = !term() && cat == null;
+    home.hidden = !atHome;
+    shelf.hidden = atHome;
+    chips.hidden = atHome;
+    syncChips();
+    return atHome;
+  }
 
   async function lookup() {
-    const term = input.value.trim(), k = key(), mine = ++seq;
+    const t = term(), k = key(), mine = ++seq;
+    if (showMode()) { shown = k; syncUrl(); return; }
+    if (!t && cat === 'sets') {
+      shown = k; hl = 0;
+      prodWrap.hidden = true;
+      const n = paintSets([]);
+      if (setWrap) setWrap.hidden = !n;
+      empty.hidden = n > 0;
+      emptyText.textContent = T.noSets;
+      syncUrl();
+      return;
+    }
     grid.classList.add('is-loading');
     try {
-      const r = await fetch(searchUrl + '?limit=' + LIMIT + (currentCat ? '&cat=' + currentCat : '')
-                            + (term ? '&q=' + encodeURIComponent(term) : ''),
-                            { headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
+      const qs = '?limit=' + LIMIT + (t ? '&q=' + encodeURIComponent(t) : '&cat=' + cat);
+      const r = await fetch(searchUrl + qs, { headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
       const items = await r.json();
       if (mine !== seq) return;
       shown = k; hl = 0;
+      prodWrap.hidden = false;
       paintProducts(items);
-      const nsets = paintSets(term);
-      placeSets();
-      title.textContent = term ? 'Results for “' + term + '”' : catName;
+      const nsets = t ? paintSets(t.toLowerCase().split(/\s+/).filter(Boolean)) : 0;
+      if (setWrap) { setWrap.hidden = !nsets; more.after(setWrap); }
+      title.textContent = t ? fill(T.results, { q: t }) : catName;
       count.textContent = items.length >= LIMIT ? LIMIT + '+' : items.length;
       more.hidden = items.length < LIMIT;
       empty.hidden = items.length > 0 || nsets > 0;
-      emptyText.textContent = term ? 'No product matches “' + term + '”.' : 'No products in ' + catName + '.';
+      emptyText.textContent = t ? fill(T.noMatch, { q: t }) : fill(T.nothingIn, { name: catName });
       syncUrl();
       paintHl();
     } catch (err) {
       if (mine !== seq) return;
-      ERP.toast('Search failed. Check the connection and try again.', true);
+      ERP.toast(T.searchFailed, true);
     } finally {
       if (mine === seq) grid.classList.remove('is-loading');
     }
@@ -277,21 +335,31 @@ document.addEventListener('submit', function (e) {
 
   async function addHighlighted() {
     clearTimeout(timer);
+    if (!term()) return;
     // A scanner types the whole code and hits Enter before the debounce fires:
     // search the final text first, never add a tile from the previous query.
     if (key() !== shown) await lookup();
     const list = tiles(), b = list[hl] || list[0];
-    if (!b) { ERP.toast('Nothing matches “' + input.value.trim() + '”.', true); return; }
+    if (!b) { ERP.toast(fill(T.nothingMatches, { q: term() }), true); return; }
     b.closest('form').requestSubmit();
     input.select();
   }
 
-  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(lookup, 140); });
+  function open(v, name) {
+    cat = v === '' || v == null ? null : (v === 'sets' ? 'sets' : parseInt(v, 10));
+    catName = name || T.products;
+    input.value = '';   // a category means "show me all of these", not "these AND my last search"
+    lookup();
+    if (cat == null) window.scrollTo({ top: 0, behavior: calm() ? 'auto' : 'smooth' });
+  }
+
+  // typing searches everything; clearing the box goes back to the shelf you were on
+  input.addEventListener('input', () => { clearTimeout(timer); showMode(); timer = setTimeout(lookup, 140); });
   input.addEventListener('focus', paintHl);
   input.addEventListener('blur', () => tiles().forEach((b) => b.classList.remove('hl')));
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); addHighlighted(); }
-    else if (e.key === 'Escape') { if (input.value) { input.value = ''; lookup(); } }
+    else if (e.key === 'Escape') { if (input.value) { input.value = ''; lookup(); } else if (cat != null) open(''); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const n = tiles().length; if (!n) return;
       e.preventDefault();
@@ -299,16 +367,12 @@ document.addEventListener('submit', function (e) {
       paintHl();
     }
   });
-
-  chips.addEventListener('click', (e) => {
-    const btn = e.target.closest('.chip');
-    if (!btn) return;
-    chips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === btn));
-    currentCat = btn.dataset.cat ? parseInt(btn.dataset.cat, 10) : null;
-    catName = btn.dataset.name || 'All products';
-    input.value = '';   // a category means "show me all of these", not "these AND my last search"
-    btn.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
-    lookup();
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('#cat-chips .chip, #cat-cards .cat-card');
+    if (!b) return;
+    open(b.dataset.cat, b.dataset.name);
+    if (b.classList.contains('chip'))
+      b.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
   });
 
   /* Typing anywhere goes to the search box, so a barcode scan never gets lost
@@ -317,6 +381,7 @@ document.addEventListener('submit', function (e) {
     const t = e.target;
     if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
     if (t && (t.closest('input, textarea, select, [contenteditable]'))) return;
+    if (document.documentElement.classList.contains('menu-open')) return;
     const pay = document.getElementById('pay-modal');
     if (pay && pay.checked) return;
     if (e.key === '/' ) { e.preventDefault(); input.focus(); input.select(); return; }
@@ -328,21 +393,22 @@ document.addEventListener('submit', function (e) {
   });
 })();
 
-/* ---- Payment sheet: open/close behaviour ---- */
+/* ---- Payment panel: open/close ---- */
+const payToggle = () => document.getElementById('pay-modal');
+function setPay(open) {
+  const t = payToggle();
+  if (!t || t.checked === open) return;
+  t.checked = open;
+  t.dispatchEvent(new Event('change', { bubbles: true }));
+}
 document.addEventListener('change', (e) => {
   if (e.target.id !== 'pay-modal') return;
-  if (e.target.checked) setTimeout(() => { const a = document.getElementById('pay-amount'); if (a) a.focus(); }, 80);
+  document.documentElement.classList.toggle('paying', e.target.checked);
+  if (e.target.checked) setTimeout(() => { const a = document.getElementById('pay-amount'); if (a) a.focus({ preventScroll: true }); }, 60);
   else { const q = document.getElementById('pos-q'); if (q && !isPhone()) q.focus({ preventScroll: true }); }
 });
-document.addEventListener('click', (e) => {
-  if (!e.target.classList || !e.target.classList.contains('modal-backdrop')) return;
-  const t = document.getElementById('pay-modal');
-  if (t && t.checked) { t.checked = false; t.dispatchEvent(new Event('change', { bubbles: true })); }
-});
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
-  const t = document.getElementById('pay-modal');
-  if (t && t.checked) { t.checked = false; t.dispatchEvent(new Event('change', { bubbles: true })); }
+  if (e.key === 'Escape' && payToggle() && payToggle().checked && !document.documentElement.classList.contains('menu-open')) setPay(false);
 });
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a.mbar');
@@ -353,240 +419,223 @@ document.addEventListener('click', (e) => {
 
 function initPay() {
   const amount = document.getElementById('pay-amount');
-  const methodSel = document.querySelector('.payform select[name="method"]');
+  const form = document.getElementById('pay-form');
   const noteInput = document.getElementById('pay-note');
-  if (!amount || !methodSel) return;
+  if (!amount || !form) return;
+  document.documentElement.classList.toggle('paying', !!(payToggle() && payToggle().checked));
 
-  // Goods is read from the DOM on every paint, not captured once at init: the cart
-  // column is replaced by AJAX constantly, and a captured number goes stale with it.
   const goodsNow = () => {
     const el = document.getElementById('t-goods');
-    if (!el) return {{ goods_total | tojson }};
-    const n = parseFloat(String(el.textContent).replace(/[^0-9.]/g, ''));
-    return isFinite(n) ? n : 0;
+    const n = el ? parseInt(String(el.textContent).replace(/[^0-9]/g, ''), 10) : NaN;
+    return isFinite(n) ? n : {{ goods_total | tojson }};
   };
   const NOTE_KEYS = {{ NOTE_KEYS | tojson }};
   let PAYS = JSON.parse(document.getElementById('pay-data').textContent);
-
-  const r2 = (n) => Math.round((n + 0) * 100) / 100;
+  const r2 = (n) => Math.floor(n + 0.5);
   const group = (s) => s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const fmt = ERP.money;
   const VATP = {{ VAT_PERCENT | tojson }};
-  // percent per SURCHARGE method - the fee is charged on top of its payment line
   const SURCH = {{ surcharge_rates | tojson }};
   let VAT = document.getElementById('vat-form') ? document.getElementById('vat-form').classList.contains('on') : false;
+  const methods = Array.from(form.querySelectorAll('.ps-method'));
+  const cashBtn = methods.find((b) => b.value === 'cash') || methods[0];
+  const quick = document.getElementById('pay-quick');
+  const errEl = document.getElementById('pay-error');
+  const linesEl = document.getElementById('pay-lines');
+  const completeBtn = document.getElementById('complete-btn');
+  const dueBox = document.getElementById('ps-due');
+  let pending = null;            // a method waiting for its note (leasing)
+
   const totals = (pays) => {
     let paid = 0, fee = 0;
-    pays.forEach((p) => {
-      paid += p.amount;
-      if (SURCH[p.method]) fee += r2(p.amount * SURCH[p.method] / 100);
-    });
-    fee = r2(fee);
-    paid = r2(paid + fee);
+    pays.forEach((p) => { paid += p.amount; if (SURCH[p.method]) fee += r2(p.amount * SURCH[p.method] / 100); });
+    fee = r2(fee); paid = r2(paid + fee);
     const goods = goodsNow();
     const vat = VAT ? r2(goods * VATP / 100) : 0;
     const total = r2(goods + vat + fee);
-    return { goods, vat, fee, total, paid, balance: r2(total - paid), change: r2(paid - total) };
+    return { goods, vat, fee, total, paid, balance: Math.max(r2(total - paid), 0), change: Math.max(r2(paid - total), 0) };
   };
-  const paintVat = (vat) => {
-    const v = document.getElementById('t-vat');
-    const f = document.getElementById('vat-form');
-    const box = f ? f.querySelector('input[name="vat"]') : null;
-    if (v) v.textContent = vat ? fmt(vat) : '';
-    if (f) f.classList.toggle('on', VAT);
-    if (box) box.checked = VAT;
-  };
-  const numOf = (s) => {
-    const cleaned = String(s).replace(/[^0-9.]/g, '');
-    if (!cleaned || cleaned === '.') return null;
-    const n = parseFloat(cleaned);
-    return isFinite(n) && n > 0 ? r2(n) : null;
-  };
-  const show = (id, text, hide) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    const row = el.closest('.payrow');
-    if (row) row.hidden = !!hide;
-    if (text !== null) el.textContent = text;
-  };
+  const numOf = (s) => { const c = String(s).replace(/[^0-9]/g, ''); if (!c) return null; const n = parseInt(c, 10); return n > 0 ? n : null; };
+  const missingNote = () => PAYS.some((p) => NOTE_KEYS.indexOf(p.method) >= 0 && !String(p.note || '').trim());
+
+  /* Cash the customer is likely to hand over: the next round sums above what is due,
+     never more than double it (nobody pays 80,000 with a million). Exact = just tap Cash. */
+  function suggestions(due) {
+    if (due <= 0) return [];
+    const out = [];
+    [1000, 5000, 10000, 20000, 50000, 100000, 500000, 1000000].forEach((step) => {
+      const v = Math.ceil(due / step) * step;
+      if (v > due && v <= due * 2 && out.indexOf(v) < 0) out.push(v);
+    });
+    return out.sort((a, b) => a - b).slice(0, 3);
+  }
+  function paintQuick(due) {
+    if (!quick) return;
+    const list = suggestions(due);
+    quick.hidden = !list.length || !cashBtn || cashBtn.value !== 'cash';
+    quick.innerHTML = list.map((v) => '<button type="button" class="ps-q" data-cash="' + v + '">' + group(String(v)) + '</button>').join('');
+  }
+
+  function paintHead(t, typed) {
+    // What the big number says: what is left, or the change to hand back.
+    const paidNow = typed === null ? t.paid : r2(t.paid + typed);
+    const left = Math.max(r2(t.total - paidNow), 0), change = Math.max(r2(paidNow - t.total), 0);
+    const state = change > 0 ? 'change' : (PAYS.length && t.balance <= 0 && typed === null ? 'done' : 'due');
+    dueBox.dataset.state = state;
+    dueBox.classList.toggle('live', typed !== null);
+    document.getElementById('ps-due-label').textContent = state === 'change' ? T.changeGive : state === 'done' ? T.paidFull : T.toPay;
+    document.getElementById('ps-due-amt').textContent = fmt(state === 'change' ? change : left);
+    document.getElementById('ps-due-sub').innerHTML = txt(T.total) + ' <b id="t-total">' + fmt(t.total) + '</b>' +
+      (t.paid > 0 ? ' · ' + txt(T.paid) + ' <b>' + fmt(t.paid) + '</b>' : '');
+  }
 
   function draw() {
-    const base = totals(PAYS);
+    const t = totals(PAYS);
     const typed = numOf(amount.value);
-    const live = typed === null ? base : {
-      total: base.total,
-      paid: r2(base.paid + typed),
-      balance: r2(base.total - base.paid - typed),
-      change: r2(base.paid + typed - base.total),
-    };
-    document.getElementById('t-goods').textContent = fmt(base.goods);
-    paintVat(base.vat);
-    document.getElementById('t-total').textContent = fmt(base.total);
-    show('t-fee', fmt(base.fee), base.fee <= 0.004);
-    show('t-paid', fmt(live.paid), live.paid <= 0.004);
-    show('t-balance', fmt(live.balance), live.balance <= 0.004);
-    show('t-change', fmt(live.change), live.change <= 0.004);
-    ['t-paid', 't-balance', 't-change'].forEach((id) => {
-      const el = document.getElementById(id);
-      const row = el ? el.closest('.payrow') : null;
-      if (row) row.classList.toggle('live', typed !== null);
-    });
-    const btn = document.querySelector('.modal-foot button.btn.big');
-    if (btn) btn.disabled = live.balance > 0.004 || !PAYS.length || missingNote();
+    document.getElementById('t-goods').textContent = fmt(t.goods);
+    const v = document.getElementById('t-vat'); if (v) v.textContent = t.vat ? fmt(t.vat) : '';
+    const fee = document.getElementById('t-fee'); if (fee) { fee.textContent = fmt(t.fee); fee.closest('.payrow').hidden = t.fee <= 0; }
+    paintHead(t, typed);
+    amount.placeholder = t.balance > 0 ? group(String(t.balance)) : '';
+    paintQuick(t.balance);
+    methods.forEach((b) => { b.disabled = t.balance <= 0 && typed === null; });
+    const done = PAYS.length && t.balance <= 0 && !missingNote();
+    if (completeBtn) completeBtn.disabled = !done;
+    form.classList.toggle('is-paid', t.balance <= 0 && PAYS.length > 0);
   }
 
   function retype() {
-    const raw = amount.value;
-    const caret = amount.selectionStart;
+    const raw = amount.value, caret = amount.selectionStart;
     const digitsBefore = raw.slice(0, caret).replace(/[^0-9]/g, '').length;
-    let cleaned = raw.replace(/[^0-9.]/g, '');
-    const dot = cleaned.indexOf('.');
-    if (dot !== -1) cleaned = cleaned.slice(0, dot + 1) + cleaned.slice(dot + 1).replace(/\./g, '');
-    cleaned = cleaned.replace(/^0+(?=\d)/, '');
-    let ip = cleaned.split('.')[0], dp = cleaned.includes('.') ? cleaned.split('.')[1] : null;
-    let out = ip ? group(ip) : '';
-    if (dp !== null) out += '.' + dp;
+    const cleaned = raw.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
+    const out = cleaned ? group(cleaned) : '';
     amount.value = out;
     let seen = 0, pos = out.length;
-    for (let i = 0; i < out.length; i++) {
-      if (out[i] >= '0' && out[i] <= '9') { seen++; if (seen === digitsBefore) { pos = i + 1; break; } }
-    }
+    for (let i = 0; i < out.length; i++) if (out[i] >= '0' && out[i] <= '9' && ++seen === digitsBefore) { pos = i + 1; break; }
     if (digitsBefore === 0) pos = 0;
     amount.setSelectionRange(pos, pos);
     draw();
   }
-
-  const noteNeeded = () => {
-    const o = methodSel.selectedOptions && methodSel.selectedOptions[0];
-    return !!(o && o.dataset.note);
-  };
-  const syncNote = () => {
-    if (!noteInput) return;
-    const need = noteNeeded();
-    noteInput.hidden = !need;
-    noteInput.required = need;
-    if (!need) noteInput.value = '';
-  };
-  const missingNote = () => PAYS.some((p) => NOTE_KEYS.indexOf(p.method) >= 0 && !String(p.note || '').trim());
-
   amount.addEventListener('input', retype);
-  methodSel.addEventListener('change', () => { syncNote(); draw(); });
-  if (noteInput) noteInput.addEventListener('input', draw);
-  amount.addEventListener('blur', () => { if (amount.value.trim()) retype(); else draw(); });
 
-  const vatForm = document.getElementById('vat-form');
-  const vatBox = vatForm ? vatForm.querySelector('input[name="vat"]') : null;
-  if (vatBox) vatBox.addEventListener('change', async () => {
-    VAT = vatBox.checked;
-    draw();
-    try {
-      const r = await fetch(vatForm.action, { method: 'POST', body: new FormData(vatForm), headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
-      const d = await r.json();
-      if (!d.ok) { fail(d.error || 'Something went wrong.'); return; }
-      PAYS = d.lines.map((l) => ({ method: l.method, amount: l.amount, note: l.note || '' }));
-      paintLines(d.lines);
-      paintTotals(d);
-    } catch (err) { fail('Could not reach the server.'); }
-  });
-
-  const custForm = document.getElementById('cust-form');
-  const custPhone = document.getElementById('cust-phone');
-  const custNote = document.getElementById('cust-note');
-  if (custForm && custPhone && custNote) {
-    let custTimer = null;
-    const pushCustomer = () => {
-      clearTimeout(custTimer);
-      custTimer = setTimeout(() => {
-        const body = new URLSearchParams({
-          customer_phone: custPhone.value, customer_note: custNote.value
-        });
-        fetch("{{ url_for('pos_customer') }}?open=1", {
-          method: 'POST', body, headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF }
-        }).catch(() => {});
-      }, 500);
-    };
-    custPhone.addEventListener('input', pushCustomer);
-    custNote.addEventListener('input', pushCustomer);
-    custPhone.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
-  }
-
-  const form = document.getElementById('pay-form');
-  const linesEl = document.getElementById('pay-lines');
-  const emptyEl = document.getElementById('pay-empty');
-  const errEl = document.getElementById('pay-error');
-  const completeBtn = document.querySelector('.modal-foot button.btn.big');
-  const HEAD = '<tr><th>Method</th><th class="num">Amount</th><th></th></tr>';
   const txt = (s) => { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; };
-
   function paintLines(lines) {
     if (!linesEl) return;
-    if (!lines.length) {
-      linesEl.innerHTML = ''; linesEl.hidden = true;
-      if (emptyEl) emptyEl.hidden = false;
-      return;
-    }
-    linesEl.hidden = false;
-    if (emptyEl) emptyEl.hidden = true;
-    linesEl.innerHTML = HEAD + lines.map((l) =>
-      '<tr><td>' + txt(l.label) +
+    linesEl.hidden = !lines.length;
+    linesEl.innerHTML = lines.map((l) =>
+      '<tr class="is-new"><td><span class="pay-tick" aria-hidden="true">✓</span>' + txt(l.label) +
       (l.note ? '<div class="paynote">' + txt(l.note) + '</div>' : '') +
-      (l.needs_note ? '<div class="paynote miss">Note missing</div>' : '') +
+      (l.needs_note ? '<div class="paynote miss">' + txt(T.noteMissing) + '</div>' : '') +
       '</td><td class="num">' + fmt(l.amount) + '</td>' +
-      '<td><form method="post" class="inline">' +
-      '<button class="icon-btn" data-api="' + l.api +
-      '" title="Remove this payment" aria-label="Remove this payment">✕</button></form></td></tr>').join('');
+      '<td><form method="post" class="inline"><button class="icon-btn" data-api="' + l.api +
+      '" title="' + txt(T.removePay) + '" aria-label="' + txt(T.removePay) + '">✕</button></form></td></tr>').join('');
   }
+  function fail(msg) { if (errEl) { errEl.textContent = msg; errEl.hidden = false; } }
 
-  function paintTotals(d) {
-    const g = document.getElementById('t-goods');
-    const t = document.getElementById('t-total');
-    if (g) g.textContent = fmt(d.goods);
-    paintVat(d.vat);
-    show('t-fee', fmt(d.surcharge || 0), !(d.surcharge > 0.004));
-    if (t) t.textContent = fmt(d.total);
-    show('t-paid', fmt(d.paid), d.paid <= 0.004);
-    show('t-balance', fmt(d.balance), d.balance <= 0.004);
-    show('t-change', fmt(d.change), d.change <= 0.004);
-    if (completeBtn) completeBtn.disabled = !d.can_complete;
-  }
-
-  function fail(msg) {
-    if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
-  }
-
+  let busy = false;
   async function send(url, body) {
-    let d;
+    if (busy) return null;
+    busy = true; form.classList.add('busy');
+    let d = null;
     try {
-      const r = await fetch(url, { method: 'POST', body: body, headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
+      const r = await fetch(url, { method: 'POST', body, headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
       d = await r.json();
-    } catch (err) { fail('Could not reach the server.'); return null; }
-    if (!d.ok) { fail(d.error || 'Something went wrong.'); return null; }
+    } catch (err) { fail(T.unreachable); }
+    busy = false; form.classList.remove('busy');
+    if (!d) return null;
+    if (!d.ok) { fail(d.error || T.wrong); return null; }
     if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
     PAYS = d.lines.map((l) => ({ method: l.method, amount: l.amount, note: l.note || '' }));
     paintLines(d.lines);
-    paintTotals(d);
     amount.value = '';
-    if (noteInput && noteNeeded()) { noteInput.value = ''; noteInput.focus(); }
-    else amount.focus();
+    closeNote();
     draw();
+    // fully paid: Enter now completes the sale
+    if (d.can_complete && completeBtn) completeBtn.focus({ preventScroll: true });
+    else amount.focus({ preventScroll: true });
     return d;
   }
 
-  if (form) form.addEventListener('submit', (e) => {
-    const api = e.submitter && e.submitter.dataset ? e.submitter.dataset.api : null;
-    if (!api) return;
-    e.preventDefault();
-    form.classList.add('busy');
-    send(api, new FormData(form)).then(() => form.classList.remove('busy'));
-  });
+  function openNote(btn) {
+    pending = btn;
+    noteInput.hidden = false; noteInput.required = true;
+    methods.forEach((b) => b.classList.toggle('waiting', b === btn));
+    noteInput.focus();
+  }
+  function closeNote() {
+    pending = null;
+    if (!noteInput) return;
+    noteInput.hidden = true; noteInput.required = false; noteInput.value = '';
+    methods.forEach((b) => b.classList.remove('waiting'));
+  }
 
+  /* Pay with a method: whatever is typed, or the rest when the box is empty. */
+  function pay(btn, cash) {
+    if (btn.dataset.note && !String(noteInput.value).trim()) { openNote(btn); return; }
+    const body = new FormData();
+    body.append('method', btn.value);
+    body.append('amount', cash != null ? String(cash) : amount.value.replace(/[^0-9]/g, ''));
+    if (btn.dataset.note) body.append('note', noteInput.value);
+    send(btn.dataset.api, body);
+  }
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const btn = e.submitter && e.submitter.classList.contains('ps-method') ? e.submitter : (pending || cashBtn);
+    if (btn) pay(btn);
+  });
+  amount.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (!amount.value.trim() && completeBtn && !completeBtn.disabled) { completeBtn.click(); return; }
+    if (cashBtn) pay(cashBtn);
+  });
+  if (noteInput) noteInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); if (pending) pay(pending); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNote(); amount.focus(); }
+  });
+  if (quick) quick.addEventListener('click', (e) => {
+    const b = e.target.closest('.ps-q');
+    if (b && cashBtn) pay(cashBtn, b.dataset.cash);
+  });
   if (linesEl) linesEl.addEventListener('submit', (e) => {
     const api = e.submitter && e.submitter.dataset ? e.submitter.dataset.api : null;
     if (!api) return;
     e.preventDefault();
     send(api, new FormData());
   });
-  syncNote();
+
+  const vatForm = document.getElementById('vat-form');
+  const vatBox = vatForm ? vatForm.querySelector('input[name="vat"]') : null;
+  if (vatBox) vatBox.addEventListener('change', async () => {
+    VAT = vatBox.checked;
+    vatForm.classList.toggle('on', VAT);
+    draw();
+    try {
+      const r = await fetch(vatForm.action, { method: 'POST', body: new FormData(vatForm), headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
+      const d = await r.json();
+      if (!d.ok) { fail(d.error || T.wrong); return; }
+      PAYS = d.lines.map((l) => ({ method: l.method, amount: l.amount, note: l.note || '' }));
+      paintLines(d.lines);
+      draw();
+    } catch (err) { fail(T.unreachable); }
+  });
+
+  const custPhone = document.getElementById('cust-phone');
+  const custNote = document.getElementById('cust-note');
+  if (custPhone && custNote) {
+    let custTimer = null;
+    const pushCustomer = () => {
+      clearTimeout(custTimer);
+      custTimer = setTimeout(() => {
+        const body = new URLSearchParams({ customer_phone: custPhone.value, customer_note: custNote.value });
+        fetch("{{ url_for('pos_customer') }}?open=1", { method: 'POST', body, headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } }).catch(() => {});
+      }, 500);
+    };
+    custPhone.addEventListener('input', pushCustomer);
+    custNote.addEventListener('input', pushCustomer);
+    custPhone.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  }
   draw();
 }
 initPay();

@@ -1,35 +1,40 @@
 {% extends "base.html" %}
-{% block title %}Sales{% endblock %}
+{% block title %}{{ _('Sales') }}{% endblock %}
 {% block content %}
 <div class="pagehead">
-  <h1>Sales</h1>
+  <h1>{{ _('Sales') }}</h1>
   <span class="spacer"></span>
-  <a class="btn" href="{{ url_for('pos') }}">New sale</a>
+  <div class="today" title="{{ _('Net of refunds; voided sales not counted') }}">
+    <span class="muted small">{{ _('Today') }}</span>
+    <b>{{ today_total | money }}</b>
+    <span class="muted small">{{ _('{n} sale' if today_count == 1 else '{n} sales', n=today_count) }}</span>
+  </div>
+  <a class="btn" href="{{ url_for('pos') }}">{{ _('New sale') }}</a>
 </div>
 
 <form method="get" action="{{ url_for('sales') }}" class="toolbar" id="sales-search" role="search">
   <label class="search-field grow">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input name="q" id="sales-q" type="search" autocomplete="off" aria-label="Search sales"
-           placeholder="Search by sale number, phone, note or item" value="{{ q }}">
+    <input name="q" id="sales-q" type="search" autocomplete="off" aria-label="{{ _('Search sales') }}"
+           placeholder="{{ _('Search by sale number, phone, note or item') }}" value="{{ q }}">
   </label>
-  <noscript><button class="btn ghost">Search</button></noscript>
+  <noscript><button class="btn ghost">{{ _('Search') }}</button></noscript>
 </form>
 
 <div class="table-wrap">
 <table class="sales">
-  <thead><tr><th>Sale</th><th>When</th><th class="num">Items</th><th class="num">Total</th><th>Paid with</th><th>Customer</th></tr></thead>
+  <thead><tr><th>{{ _('Sale') }}</th><th>{{ _('When') }}</th><th class="num">{{ _('Items') }}</th><th class="num">{{ _('Total') }}</th><th>{{ _('Paid with') }}</th><th>{{ _('Customer') }}</th></tr></thead>
   <tbody id="sales-rows"{% if not sales %} hidden{% endif %}>
   {% for s in sales %}
     <tr class="{{ 'voided' if s['voided_at'] }}">
-      <td class="ref nowrap"><a href="{{ url_for('receipt', sale_id=s['id']) }}">{{ s['ref'] }}</a>{% if s['voided_at'] %} <span class="badge void">VOIDED</span>{% endif %}</td>
+      <td class="ref nowrap"><a href="{{ url_for('receipt', sale_id=s['id']) }}">{{ s['ref'] }}</a>{% if s['voided_at'] %} <span class="badge void">{{ _('VOIDED') }}</span>{% elif s['fully_refunded'] %} <span class="badge void">{{ _('REFUNDED') }}</span>{% elif s['refunded'] %} <span class="badge">{{ _('PART REFUND') }}</span>{% endif %}</td>
       <td class="when">{{ s['created_at'] }}</td>
       <td class="num">{{ s['item_count'] }}</td>
-      <td class="num total nowrap">{{ s['total'] | money }}</td>
+      <td class="num total nowrap">{{ s['total'] | money }}{% if s['refunded'] and not s['voided_at'] %}<div class="muted small">−{{ s['refunded'] | money }}</div>{% endif %}</td>
       <td class="split small">{{ s['split'] or '—' }}</td>
       <td class="cust small">
         {% if s['customer_phone'] %}
-          <a class="phone" href="{{ url_for('sales', q=s['customer_phone']) }}" data-q="{{ s['customer_phone'] }}" title="All sales for this number">{{ s['customer_phone'] }}</a>
+          <a class="phone" href="{{ url_for('sales', q=s['customer_phone']) }}" data-q="{{ s['customer_phone'] }}" title="{{ _('All sales for this number') }}">{{ s['customer_phone'] }}</a>
         {% endif %}
         {% if s['customer_note'] %}
           <div class="muted" title="{{ s['customer_note'] }}">{{ s['customer_note'] }}</div>
@@ -40,18 +45,18 @@
   {% endfor %}
   </tbody>
   <tfoot>
-  <tr class="sumrow"{% if not sales %} hidden{% endif %}><td colspan="3">Total <span class="muted small">(voided sales not counted)</span></td><td class="num nowrap" id="sales-total">{{ total | money }}</td><td colspan="2"></td></tr>
+  <tr class="sumrow"{% if not sales %} hidden{% endif %}><td colspan="3">{{ _('Total') }} <span class="muted small">{{ _('(after refunds; voided sales not counted)') }}</span></td><td class="num nowrap" id="sales-total">{{ total | money }}</td><td colspan="2"></td></tr>
   </tfoot>
 </table>
 </div>
 
 <div class="empty" id="sales-empty-box"{% if sales %} hidden{% endif %} style="margin-top:1rem">
-  <p id="sales-empty">{% if q %}No sales match "{{ q }}".{% else %}No sales recorded yet.{% endif %}</p>
+  <p id="sales-empty">{% if q %}{{ _('No sales match “{q}”.', q=q) }}{% else %}{{ _('No sales recorded yet.') }}{% endif %}</p>
 </div>
 <div class="pager" id="sales-pager"{% if pages <= 1 %} hidden{% endif %}>
-  <span class="count muted small" id="sales-pager-text">{{ count }} sales - page {{ page }} of {{ pages }}</span>
-  <a class="btn tiny ghost" id="sales-newer" href="{{ url_for('sales', q=q or None, page=page - 1) }}"{% if page <= 1 %} hidden{% endif %}>Newer</a>
-  <a class="btn tiny ghost" id="sales-older" href="{{ url_for('sales', q=q or None, page=page + 1) }}"{% if page >= pages %} hidden{% endif %}>Older</a>
+  <span class="count muted small" id="sales-pager-text">{{ _('{n} sales - page {page} of {pages}', n=count, page=page, pages=pages) }}</span>
+  <a class="btn tiny ghost" id="sales-newer" href="{{ url_for('sales', q=q or None, page=page - 1) }}"{% if page <= 1 %} hidden{% endif %}>{{ _('Newer') }}</a>
+  <a class="btn tiny ghost" id="sales-older" href="{{ url_for('sales', q=q or None, page=page + 1) }}"{% if page >= pages %} hidden{% endif %}>{{ _('Older') }}</a>
 </div>
 
 <script>
@@ -70,6 +75,10 @@
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
   const fmt = ERP.money;
+  const T = {{ {'voided': _('VOIDED'), 'refunded': _('REFUNDED'), 'part': _('PART REFUND'), 'noMatch': _('No sales match “{q}”.'),
+               'none': _('No sales recorded yet.'), 'failed': _('Search failed. Check the connection and try again.'),
+               'pager': _('{n} sales - page {page} of {pages}')} | tojson }};
+  const fill = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
 
   function rowHtml(s) {
     const customer = [
@@ -79,10 +88,10 @@
     ].filter(Boolean).join('');
     return `
       <tr class="${s.voided ? 'voided' : ''}">
-        <td class="ref nowrap"><a href="/sales/${esc(s.id)}">${esc(s.ref)}</a>${s.voided ? ' <span class="badge void">VOIDED</span>' : ''}</td>
+        <td class="ref nowrap"><a href="/sales/${esc(s.id)}">${esc(s.ref)}</a>${s.voided ? ` <span class="badge void">${esc(T.voided)}</span>` : s.fully_refunded ? ` <span class="badge void">${esc(T.refunded)}</span>` : s.refunded ? ` <span class="badge">${esc(T.part)}</span>` : ''}</td>
         <td class="when">${esc(s.created_at)}</td>
         <td class="num">${esc(s.item_count)}</td>
-        <td class="num total nowrap">${fmt(s.total)}</td>
+        <td class="num total nowrap">${fmt(s.total)}${s.refunded && !s.voided ? `<div class="muted small">−${fmt(s.refunded)}</div>` : ''}</td>
         <td class="split small">${esc(s.split || '—')}</td>
         <td class="cust small">${customer}</td>
       </tr>`;
@@ -94,7 +103,7 @@
     if (!pager) return;
     pager.hidden = !(d.pages > 1);
     document.getElementById('sales-pager-text').textContent =
-      `${d.count} sales - page ${d.page} of ${d.pages}`;
+      fill(T.pager, { n: d.count, page: d.page, pages: d.pages });
     const link = (n) => `{{ url_for('sales') }}?${new URLSearchParams(
       Object.assign(target ? { q: target } : {}, { page: String(n) }))}`;
     const newer = document.getElementById('sales-newer');
@@ -126,12 +135,12 @@
       rowsEl.hidden = !rows.length;
       sumEl.hidden = !rows.length;
       emptyBox.hidden = rows.length > 0;
-      emptyEl.textContent = target ? `No sales match "${target}".` : 'No sales recorded yet.';
+      emptyEl.textContent = target ? fill(T.noMatch, { q: target }) : T.none;
       totalEl.textContent = fmt(d.total || 0);
       paintPager(target, d);
     } catch (err) {
       emptyBox.hidden = false;
-      emptyEl.textContent = 'Search failed. Check the connection and try again.';
+      emptyEl.textContent = T.failed;
     }
   }
 

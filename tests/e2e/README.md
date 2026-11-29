@@ -1,8 +1,9 @@
 # Browser test (optional, not part of pytest)
 
-Drives the real POS in headless Chromium: scanner-style typing + Enter, category
-chip, tile tap, +/- quantity, the out-of-stock block, payment sheet, checkout,
-inventory and sales live search, theme toggle. Prints each step and any browser
+Drives the real POS in headless Chromium: category landing, scanner-style typing +
+Enter, category card, tile tap, +/- quantity, the out-of-stock block, payment sheet,
+checkout, partial and full refund, inventory and sales live search, the burger menu
+and every theme, and a phone-width layout. Prints each step and any browser
 console errors (expect `ERRORS: none`).
 
 **Never point it at the live Turso database** - it completes a real sale.

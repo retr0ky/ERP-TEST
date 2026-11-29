@@ -270,10 +270,12 @@ for bad in ("nan", "inf", "1e9", "-5", "1.2.3"):
     post(c, "/inventory/new", {"name": f"Bad {bad}", "price": bad, "qty": "1"})
     chk(q1("SELECT 1 FROM products WHERE name=?", (f"Bad {bad}",)) is None,
         f"product price '{bad}' is refused")
-post(c, "/inventory/new", {"name": "Good Price", "price": "1,900,000", "cost": "12.5", "qty": "1"})
-row = q1("SELECT price, cost FROM products WHERE name='Good Price'")
-chk(row is not None and tuple(row) == (1900000.0, 12.5), "1,900,000 and 12.5 are accepted",
+post(c, "/inventory/new", {"name": "Good Price", "price": "1,900,000", "cost": "12", "qty": "1"})
+row = q1("SELECT price, cost, typeof(price) FROM products WHERE name='Good Price'")
+chk(row is not None and tuple(row) == (1900000, 12, "integer"), "1,900,000 and 12 are stored as integers",
     tuple(row) if row else None)
+post(c, "/inventory/new", {"name": "Half Price", "price": "12.5", "qty": "1"})
+chk(q1("SELECT 1 FROM products WHERE name='Half Price'") is None, "a fractional price is refused")
 
 
 # ------------------------------------------------------------ sales paging

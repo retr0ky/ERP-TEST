@@ -7,44 +7,44 @@
   {% if prodlist.append(dict(id=p['id'], name=p['name'], price=p['price'], qty=p['qty'],
                              sku=p['sku'], brand=p['brand'], model=p['model'])) %}{% endif %}
 {% endfor %}
-{% block title %}{{ submit_label }}{% endblock %}
+{% block title %}{{ _(submit_label) }}{% endblock %}
 {% block content %}
-<h1>{{ submit_label }}</h1>
+<h1>{{ _(submit_label) }}</h1>
 <form method="post" action="{{ action_url }}" class="form panel">
 {{ csrf_field }}
-  <label>Set name<input name="name" value="{{ s['name'] or '' }}" required autofocus placeholder="e.g. Ryzen 7 + B650 combo"></label>
-  <label>Set price ({{ CURRENCY }})<input name="price" type="number" step="0.01" min="0" inputmode="decimal" value="{{ (('%.2f' % (s['price'] | float)) | replace('.00', '')) if s['price'] is not none and s['price'] != '' else '' }}"><span class="hint">Leave empty to charge the parts total</span></label>
-  <label class="wide">Description<textarea name="description" rows="2">{{ s['description'] or '' }}</textarea></label>
+  <label>{{ _('Set name') }}<input name="name" value="{{ s['name'] or '' }}" required autofocus placeholder="{{ _('e.g. Ryzen 7 + B650 combo') }}"></label>
+  <label>{{ _('Set price') }} ({{ CURRENCY }})<input name="price" type="number" step="1" min="0" inputmode="numeric" value="{{ s.get('price') | int if s.get('price') not in (none, '') else '' }}"><span class="hint">{{ _('Leave empty to charge the parts total') }}</span></label>
+  <label class="wide">{{ _('Description') }}<textarea name="description" rows="2">{{ s['description'] or '' }}</textarea></label>
 
   <div class="span">
-    <h2 style="margin:.5rem 0 .75rem;font-size:var(--t-md)">Parts</h2>
+    <h2 style="margin:.5rem 0 .75rem;font-size:var(--t-md)">{{ _('Parts') }}</h2>
     <div id="set-components" class="comp-list">
       {% for c in components.items() %}
         <div class="comp" data-pid="{{ c[0] }}">
-          <span>{{ names.get(c[0], 'Product') }}</span>
-          <input type="number" min="1" value="{{ c[1] }}" data-qty aria-label="Quantity per set">
-          <button class="btn tiny danger" type="button" data-remove>Remove</button>
+          <span>{{ names.get(c[0], _('Product')) }}</span>
+          <input type="number" min="1" value="{{ c[1] }}" data-qty aria-label="{{ _('Quantity per set') }}">
+          <button class="btn tiny danger" type="button" data-remove>{{ _('Remove') }}</button>
           <input type="hidden" name="component_id" value="{{ c[0] }}">
           <input type="hidden" name="component_qty" value="{{ c[1] }}">
         </div>
       {% endfor %}
-      <p class="muted small" id="comp-empty" {{ 'hidden' if components }}>No parts yet. Search for a product below to add it.</p>
+      <p class="muted small" id="comp-empty" {{ 'hidden' if components }}>{{ _('No parts yet. Search for a product below to add it.') }}</p>
     </div>
   </div>
 
   <div class="span addcomp">
-    <label class="grow">Add a part
+    <label class="grow">{{ _('Add a part') }}
       <input id="comp-search" type="search" autocomplete="off" spellcheck="false"
-             placeholder="Type a name, brand or model">
+             placeholder="{{ _('Type a name, brand or model') }}">
     </label>
-    <label>Qty<input id="comp-qty" type="number" min="1" value="1" inputmode="numeric"></label>
-    <button id="add-comp" class="btn ghost" type="button" disabled>Add part</button>
+    <label>{{ _('Qty') }}<input id="comp-qty" type="number" min="1" value="1" inputmode="numeric"></label>
+    <button id="add-comp" class="btn ghost" type="button" disabled>{{ _('Add part') }}</button>
     <div id="comp-results" class="comp-results" hidden></div>
   </div>
 
   <div class="actions">
-    <button class="btn">{{ submit_label }}</button>
-    <a class="btn ghost" href="{{ url_for('inventory', tab='sets') }}">Cancel</a>
+    <button class="btn">{{ _(submit_label) }}</button>
+    <a class="btn ghost" href="{{ url_for('inventory', tab='sets') }}">{{ _('Cancel') }}</a>
   </div>
 </form>
 
@@ -59,6 +59,7 @@
   const names = {{ names | tojson }};
   const products = {{ prodlist | tojson }};
 
+  const T = {{ {'product': _('Product'), 'remove': _('Remove'), 'none': _('No products match.'), 'inStock': _('{n} in stock')} | tojson }};
   let picked = null;   // {id, name}
   // Product names are typed by staff - never put them into innerHTML unescaped.
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g,
@@ -88,9 +89,9 @@
     row.className = 'comp';
     row.dataset.pid = pid;
     row.innerHTML = `
-      <span>${esc(names[pid] || 'Product')}</span>
+      <span>${esc(names[pid] || T.product)}</span>
       <input type="number" min="1" value="${esc(q)}" data-qty>
-      <button class="btn tiny danger" type="button" data-remove>Remove</button>
+      <button class="btn tiny danger" type="button" data-remove>${esc(T.remove)}</button>
       <input type="hidden" name="component_id" value="${esc(pid)}">
       <input type="hidden" name="component_qty" value="${esc(q)}">`;
     comps.insertBefore(row, compEmpty);
@@ -113,7 +114,7 @@
     }).slice(0, 40);
     results.hidden = false;
     if (!matches.length) {
-      results.innerHTML = '<div class="comp-none">No products match.</div>';
+      results.innerHTML = '<div class="comp-none">' + esc(T.none) + '</div>';
       picked = null;
       add.disabled = true;
       return;
@@ -122,7 +123,7 @@
       <button class="comp-hit" type="button" data-pid="${esc(p.id)}">
         <span class="cname">${esc(p.name)}</span>
         <span class="cmeta">${esc([p.brand, p.model, p.sku].filter(Boolean).join(' · '))}</span>
-        <span class="cstock">${esc(p.qty)} in stock</span>
+        <span class="cstock">${esc(T.inStock.replace('{n}', p.qty))}</span>
         <span class="cprice">${esc(ERP.money(p.price))}</span>
       </button>`).join('');
     if (picked && !matches.some(m => String(m.id) === String(picked.id))) picked = null;

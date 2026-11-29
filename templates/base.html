@@ -1,15 +1,15 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ LANG }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>{% block title %}ERP{% endblock %} · ERP</title>
+  <title>{% block title %}{{ _('ERP') }}{% endblock %} · ERP</title>
   <script>
-    /* theme before first paint: "light" | "dark" | absent = follow the OS */
+    /* theme before first paint; absent = follow the OS (light or dark) */
     (function () {
       try {
         var t = localStorage.getItem("erp-theme");
-        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+        if (/^(light|dark|sage|clay|ocean|plum)$/.test(t || "")) document.documentElement.setAttribute("data-theme", t);
       } catch (e) {}
     })();
   </script>
@@ -19,13 +19,13 @@
   <script>
   /* Shared helpers - every page. */
   window.ERP = window.ERP || {};
+  ERP.t = {{ {'open': _('Open menu'), 'close': _('Close menu'), 'sure': _('Sure?')} | tojson }};
   ERP.cur = {{ CURRENCY | tojson }};
-  /* money like the server's |money filter: 1,900,000₮ or 12,345.50₮ */
+  /* money like the server's |money filter: whole tögrög, 1,900,000₮ */
   ERP.money = function (n) {
-    n = Math.round((Number(n) || 0) * 100) / 100;
+    n = Math.floor((Number(n) || 0) + 0.5);
     var neg = n < 0 ? "-" : "";
-    var parts = Math.abs(n).toFixed(2).replace(/\.00$/, "").split(".");
-    return neg + parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (parts[1] ? "." + parts[1] : "") + ERP.cur;
+    return neg + String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + ERP.cur;
   };
   ERP.toast = function (msg, bad) {
     var t = document.getElementById("erp-toast");
@@ -47,29 +47,71 @@
 <body>
   {% set ep = request.endpoint or '' %}
   {% if me %}
+  {% set nav_items = [
+    ('pos', _('Sell'), ep.startswith('pos'), 'M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20 8H6.2M9 20.5h.01M17 20.5h.01'),
+    ('inventory', _('Inventory'), ep in ('inventory', 'inventory_deleted', 'set_new', 'set_edit') or ep.startswith('product_') or ep.startswith('category_'), 'M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8'),
+    ('sales', _('Sales'), ep in ('sales', 'receipt', 'sale_refund'), 'M6 2h12v20l-3-2-3 2-3-2-3 2zM9 7h6M9 11h6M9 15h4'),
+  ] %}
+  {% set admin_items = [
+    ('logs', _('Stock log'), ep == 'logs', 'M4 6h16M4 12h16M4 18h10'),
+    ('shop_settings', _('Settings'), ep == 'shop_settings', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'),
+    ('accounts', _('Accounts'), ep.startswith('account'), 'M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM20 20v-1.5a3.5 3.5 0 0 0-2.5-3.35M15.5 4.15a3.5 3.5 0 0 1 0 6.7'),
+  ] %}
   <header class="topbar no-print">
-    <a class="brand" href="{{ url_for('pos') }}" aria-label="ERP - point of sale">
+    <button type="button" class="burger" id="menu-btn" aria-expanded="false" aria-controls="drawer" aria-label="{{ _('Open menu') }}">
+      <span></span><span></span><span></span>
+    </button>
+    <a class="brand" href="{{ url_for('pos') }}" aria-label="{{ _('ERP - point of sale') }}">
       <span class="brand-mark" aria-hidden="true">₮</span><span class="brand-name">ERP</span>
     </a>
-    <nav class="nav" aria-label="Main">
-      <a class="{{ 'active' if ep.startswith('pos') }}" href="{{ url_for('pos') }}">Sell</a>
-      <a class="{{ 'active' if ep in ('inventory', 'inventory_deleted', 'set_new', 'set_edit') or ep.startswith('product_') or ep.startswith('category_') }}" href="{{ url_for('inventory') }}">Inventory</a>
-      <a class="{{ 'active' if ep in ('sales', 'receipt') }}" href="{{ url_for('sales') }}">Sales</a>
-      {% if is_admin %}
-      <span class="sep" aria-hidden="true"></span>
-      <a class="{{ 'active' if ep == 'logs' }}" href="{{ url_for('logs') }}">Stock log</a>
-      <a class="{{ 'active' if ep.startswith('account') }}" href="{{ url_for('accounts') }}">Accounts</a>
-      {% endif %}
-    </nav>
+    <span class="here" aria-hidden="true">{{ self.title() }}</span>
     <div class="userbox">
-      <span class="who"><b>{{ me['username'] }}</b> · {{ me['role'] }}</span>
-      <button type="button" class="theme-btn" id="theme-btn" title="Switch theme">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
-        <span class="lbl" id="theme-lbl">Auto</span>
-      </button>
-      <a class="logout" href="{{ url_for('logout') }}">Log out</a>
+      <span class="who"><b>{{ me['username'] }}</b> · {{ me['role'] | tr }}</span>
     </div>
   </header>
+
+  <div class="drawer-scrim no-print" id="drawer-scrim"></div>
+  <nav class="drawer no-print" id="drawer" aria-label="{{ _('Main') }}" inert>
+    <div class="drawer-head">
+      <span class="brand"><span class="brand-mark" aria-hidden="true">₮</span><span class="brand-name">ERP</span></span>
+      <button type="button" class="icon-btn" id="menu-close" aria-label="{{ _('Close menu') }}">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="drawer-links">
+      {% for endpoint, label, on, icon in nav_items %}
+        <a href="{{ url_for(endpoint) }}" class="{{ 'active' if on }}"{% if on %} aria-current="page"{% endif %}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ icon }}"/></svg>{{ label }}</a>
+      {% endfor %}
+      {% if is_admin %}
+        <span class="drawer-label">{{ _('Admin') }}</span>
+        {% for endpoint, label, on, icon in admin_items %}
+          <a href="{{ url_for(endpoint) }}" class="{{ 'active' if on }}"{% if on %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ icon }}"/></svg>{{ label }}</a>
+        {% endfor %}
+      {% endif %}
+    </div>
+    <div class="drawer-lang">
+      <span class="drawer-label" id="lang-h">{{ _('Language') }}</span>
+      <div class="langs" role="group" aria-labelledby="lang-h">
+        <a href="{{ url_for('set_lang', code='mn', next=request.full_path) }}" class="{{ 'on' if LANG == 'mn' }}" lang="mn"{% if LANG == 'mn' %} aria-current="true"{% endif %}>Монгол</a>
+        <a href="{{ url_for('set_lang', code='en', next=request.full_path) }}" class="{{ 'on' if LANG == 'en' }}" lang="en"{% if LANG == 'en' %} aria-current="true"{% endif %}>English</a>
+      </div>
+    </div>
+    <div class="drawer-themes">
+      <span class="drawer-label" id="theme-h">{{ _('Theme') }}</span>
+      <div class="themes" role="radiogroup" aria-labelledby="theme-h">
+        {% for key, label in [('auto', _('Auto')), ('light', _('Till')), ('dark', _('Night')), ('sage', _('Sage')), ('clay', _('Clay')), ('ocean', _('Ocean')), ('plum', _('Plum'))] %}
+          <button type="button" class="theme-opt" role="radio" aria-checked="false" data-theme-key="{{ key }}">
+            <span class="sw sw-{{ key }}" aria-hidden="true"><i></i></span>{{ label }}</button>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="drawer-foot">
+      <span class="who"><b>{{ me['username'] }}</b> · {{ me['role'] | tr }}</span>
+      <a class="logout" href="{{ url_for('logout') }}">{{ _('Log out') }}</a>
+    </div>
+  </nav>
   {% endif %}
   <main class="{% block mainclass %}{% endblock %}">
     {% block flashes %}
@@ -82,25 +124,53 @@
     {% block content %}{% endblock %}
   </main>
   <script>
-  /* Theme: Auto -> Light -> Dark */
+  /* Menu: the burger opens a drawer from the left; Esc, the scrim or the close button shut it. */
   (function () {
-    var btn = document.getElementById("theme-btn"), lbl = document.getElementById("theme-lbl");
-    if (!btn) return;
-    var names = { auto: "Auto", light: "Light", dark: "Dark" }, order = ["auto", "light", "dark"];
-    function get() { try { var t = localStorage.getItem("erp-theme"); return names[t] ? t : "auto"; } catch (e) { return "auto"; } }
+    var btn = document.getElementById("menu-btn"), drawer = document.getElementById("drawer"),
+        scrim = document.getElementById("drawer-scrim"), close = document.getElementById("menu-close");
+    if (!btn || !drawer) return;
+    var root = document.documentElement;
+    function set(open) {
+      root.classList.toggle("menu-open", open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.setAttribute("aria-label", open ? ERP.t.close : ERP.t.open);
+      if (open) {
+        drawer.removeAttribute("inert");
+        var first = drawer.querySelector(".drawer-links a.active") || drawer.querySelector(".drawer-links a");
+        if (first) first.focus({ preventScroll: true });
+      } else {
+        drawer.setAttribute("inert", "");
+        if (drawer.contains(document.activeElement)) btn.focus({ preventScroll: true });
+      }
+    }
+    btn.addEventListener("click", function () { set(!root.classList.contains("menu-open")); });
+    close.addEventListener("click", function () { set(false); });
+    scrim.addEventListener("click", function () { set(false); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && root.classList.contains("menu-open")) { e.stopPropagation(); set(false); }
+    }, true);
+  })();
+
+  /* Theme picker */
+  (function () {
+    var opts = document.querySelectorAll(".theme-opt");
+    if (!opts.length) return;
+    function get() { try { return localStorage.getItem("erp-theme") || "auto"; } catch (e) { return "auto"; } }
+    function paint(t) { opts.forEach(function (o) { o.setAttribute("aria-checked", o.dataset.themeKey === t ? "true" : "false"); }); }
     function apply(t) {
       if (t === "auto") document.documentElement.removeAttribute("data-theme");
       else document.documentElement.setAttribute("data-theme", t);
       try { if (t === "auto") localStorage.removeItem("erp-theme"); else localStorage.setItem("erp-theme", t); } catch (e) {}
-      lbl.textContent = names[t];
-      btn.title = "Theme: " + names[t] + " (click to change)";
+      paint(t);
     }
-    lbl.textContent = names[get()];
-    btn.addEventListener("click", function () {
-      var next = order[(order.indexOf(get()) + 1) % order.length];
-      if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches)
-        document.startViewTransition(function () { apply(next); });
-      else apply(next);
+    paint(get());
+    opts.forEach(function (o) {
+      o.addEventListener("click", function () {
+        var t = o.dataset.themeKey;
+        if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+          document.startViewTransition(function () { apply(t); });
+        else apply(t);
+      });
     });
   })();
 
@@ -114,7 +184,7 @@
     e.stopImmediatePropagation();
     f.dataset.armed = "1";
     b.dataset.label = b.textContent;
-    b.textContent = "Sure?";
+    b.textContent = ERP.t.sure;
     b.classList.add("warn");
     setTimeout(function () {
       delete f.dataset.armed;
@@ -122,6 +192,37 @@
       b.classList.remove("warn");
     }, 4000);
   }, true);
+  </script>
+  <script>
+  /* Phones: data tables become a list of cards. Each cell gets its column name as a
+     small label (data-label), so the CSS can show "Price 15,000₮" instead of a column.
+     Rows added later (live search) are labelled as they arrive. */
+  (function () {
+    var SKIP = "table.plain, table.pays, table.wc-table";
+    function label(table) {
+      if (table.matches(SKIP) || !table.tHead) return;
+      var names = [];
+      Array.prototype.forEach.call(table.tHead.rows[0].cells, function (th) {
+        var n = (th.innerText || th.textContent).replace(/[▲▼]/g, "").trim();
+        for (var i = 0; i < (th.colSpan || 1); i++) names.push(n);
+      });
+      table.classList.add("mcards");
+      Array.prototype.forEach.call(table.querySelectorAll("tbody tr, tfoot tr"), function (tr) {
+        var col = 0;
+        Array.prototype.forEach.call(tr.cells, function (td) {
+          if (!td.hasAttribute("data-label")) td.setAttribute("data-label", td.colSpan > 1 ? "" : (names[col] || ""));
+          col += td.colSpan || 1;
+        });
+      });
+    }
+    function all() { document.querySelectorAll("main table").forEach(label); }
+    all();
+    var pending = false;
+    new MutationObserver(function () {
+      if (pending) return; pending = true;
+      requestAnimationFrame(function () { pending = false; all(); });
+    }).observe(document.querySelector("main") || document.body, { childList: true, subtree: true });
+  })();
   </script>
   {% block scripts %}{% endblock %}
 </body>

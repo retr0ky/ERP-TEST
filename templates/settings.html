@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ _('Settings') }}{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>{{ _('Settings') }}</h1>
+</div>
+<p class="lede">{{ _('Your shop details and warranty text. They are printed on every warranty card.') }}</p>
+
+<form method="post" class="form panel settings-form">
+{{ csrf_field }}
+  <h2 class="span form-h">{{ _('Shop') }}</h2>
+  <label class="wide">{{ _('Shop name') }}<input name="shop_name" value="{{ s['shop_name'] or '' }}" maxlength="200" autocomplete="organization"></label>
+  <label>{{ _('Phone') }}<input name="shop_phone" value="{{ s['shop_phone'] or '' }}" maxlength="200" inputmode="tel"><span class="hint">{{ _('Several numbers are fine, e.g. 7700-1234, 9911-2233') }}</span></label>
+  <label>{{ _('Website or page') }}<input name="shop_web" value="{{ s['shop_web'] or '' }}" maxlength="200"><span class="hint">{{ _('e.g. shop.mn or facebook.com/yourshop') }}</span></label>
+  <label class="wide">{{ _('Address') }}<input name="shop_address" value="{{ s['shop_address'] or '' }}" maxlength="200" autocomplete="street-address"></label>
+
+  <h2 class="span form-h">{{ _('Warranty') }}</h2>
+  <label>{{ _('Default warranty (months)') }}<input name="warranty_default" type="number" min="0" max="120" inputmode="numeric" value="{{ s['warranty_default'] or 0 }}"><span class="hint">{{ _('For products whose category has none set. 0 = no warranty.') }}</span></label>
+  <p class="hint settings-tip">{{ _('Set warranty per category in Inventory → Categories, or per product on its form.') }}</p>
+  <label class="wide">{{ _('Warranty terms (printed on the card)') }}
+    <textarea name="warranty_terms" rows="16" maxlength="6000" spellcheck="false" class="terms-input">{{ s['warranty_terms'] or '' }}</textarea>
+    <span class="hint">{{ _('Start a line with ## for a heading and - for a point. Keep it short - it shares the page with the items.') }}</span>
+  </label>
+  <div class="actions">
+    <button class="btn">{{ _('Save changes') }}</button>
+  </div>
+</form>
+{% endblock %}

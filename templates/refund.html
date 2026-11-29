@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}{{ _('Refund {ref}', ref=sale['ref']) }}{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>{{ _('Refund {ref}', ref=sale['ref']) }}</h1>
+  <span class="spacer"></span>
+  <a class="btn ghost" href="{{ url_for('receipt', sale_id=sale['id']) }}">{{ _('Back to receipt') }}</a>
+</div>
+<p class="lede">{{ _('Sold {when}', when=sale['created_at']) }} · {{ sale['total'] | money }}
+  {% if sale['refunded'] %} · {{ _('{amount} already refunded', amount=sale['refunded'] | money) }}{% endif %}</p>
+
+{% if error %}<div class="flash error" role="alert">{{ error | tr }}</div>{% endif %}
+
+<form method="post" class="refund-form" id="refund-form">
+{{ csrf_field }}
+  <div class="table-wrap">
+  <table class="refund-lines">
+    <thead><tr><th>{{ _('Item') }}</th><th class="num">{{ _('Price') }}</th><th class="num">{{ _('Sold') }}</th><th class="num">{{ _('Returned') }}</th><th class="num">{{ _('Return now') }}</th></tr></thead>
+    <tbody>
+    {% for ln in lines %}
+      <tr class="{{ 'done' if not ln['left'] }}">
+        <td>{{ ln['name'] }}{% if ln['set_id'] %} <span class="badge">{{ _('set') }}</span>{% endif %}</td>
+        <td class="num">{{ ln['price'] | money }}</td>
+        <td class="num">{{ ln['qty'] }}</td>
+        <td class="num">{{ ln['returned'] or '—' }}</td>
+        <td class="num">
+          {% if ln['left'] %}
+          <div class="stepper">
+            <button type="button" class="qbtn" data-step="-1" aria-label="{{ _('One fewer') }}: {{ ln['name'] }}">−</button>
+            <input name="qty_{{ ln['id'] }}" type="number" min="0" max="{{ ln['left'] }}" inputmode="numeric"
+                   value="{{ picks.get(ln['id'], 0) }}" data-price="{{ ln['price'] | int }}" data-left="{{ ln['left'] }}"
+                   aria-label="{{ ln['name'] }}: {{ _('return 0 to {n}', n=ln['left']) }}">
+            <button type="button" class="qbtn" data-step="1" aria-label="{{ _('One more') }}: {{ ln['name'] }}">+</button>
+          </div>
+          {% else %}<span class="muted small">{{ _('all back') }}</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  <div class="form panel refund-panel">
+    <label>{{ _('Money goes back by') }}
+      <select name="method">
+        {% for m in methods %}<option value="{{ m['key'] }}"{% if m['key'] == method %} selected{% endif %}>{{ m['label'] | tr }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>{{ _('Reason') }}<input name="reason" maxlength="200" value="{{ reason }}" placeholder="{{ _('e.g. faulty, wrong size, changed mind') }}"><span class="hint">{{ _('Shows on the receipt') }}</span></label>
+    <label class="check"><input type="checkbox" name="restock" value="1"{% if restock %} checked{% endif %}> {{ _('Put the returned items back in stock') }}</label>
+    <div class="refund-sum">
+      <span>{{ _('Refund') }}</span><b id="refund-amount">{{ 0 | money }}</b>
+    </div>
+    {% if vat %}<p class="hint muted small">{{ _("Includes each item's share of the VAT.") }}</p>{% endif %}
+    {% if refundable < sale['total'] %}<p class="hint muted small">{{ _('The card surcharge ({fee}) is not refunded.', fee=(sale['total'] - refundable) | money) }}</p>{% endif %}
+    <div class="actions">
+      <button class="btn" id="refund-some">{{ _('Refund selected') }}</button>
+      <button class="btn danger" name="all" value="1">{{ _('Refund everything ({amount})', amount=left | money) }}</button>
+    </div>
+  </div>
+</form>
+
+<script>
+(function () {
+  const form = document.getElementById('refund-form');
+  const out = document.getElementById('refund-amount');
+  const inputs = [...form.querySelectorAll('input[data-price]')];
+  const GOODS = {{ goods | tojson }}, VAT = {{ vat | tojson }}, LEFT = {{ left | tojson }};
+  const half = (n) => Math.floor(n + 0.5);
+  function paint() {
+    let sum = 0, all = true;
+    inputs.forEach((i) => {
+      const q = Math.max(0, Math.min(parseInt(i.value, 10) || 0, +i.dataset.left));
+      const base = q * +i.dataset.price;
+      sum += base + (VAT && GOODS ? half(base * VAT / GOODS) : 0);
+      if (q < +i.dataset.left) all = false;
+    });
+    out.textContent = ERP.money(all ? LEFT : Math.min(sum, LEFT));
+    document.getElementById('refund-some').disabled = sum === 0;
+  }
+  form.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-step]');
+    if (!b) return;
+    const i = b.parentElement.querySelector('input');
+    i.value = Math.max(0, Math.min((parseInt(i.value, 10) || 0) + +b.dataset.step, +i.dataset.left));
+    paint();
+  });
+  form.addEventListener('input', paint);
+  paint();
+})();
+</script>
+{% endblock %}

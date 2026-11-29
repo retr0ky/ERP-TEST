@@ -137,7 +137,12 @@ chk(r.status_code in (302, 200) and qty == 0,
 # --------------------------------------------------- 5. amount parsing is strict
 chk(A.parse_amount("1.2.3") is None, "parse_amount rejects '1.2.3'")
 chk(A.parse_amount("1,900,000") == 1900000.0, "parse_amount accepts grouped digits")
-chk(A.parse_amount(".5") == 0.5, "parse_amount accepts '.5'")
+chk(A.parse_amount(".5") is None and A.parse_amount("12.50") is None,
+    "parse_amount refuses fractions - money is whole tögrög")
+chk(A.parse_amount("12000.00") == 12000 and type(A.parse_amount("12000")) is int,
+    "parse_amount takes '12000.00' and returns an int")
+chk(A.money(1900000) == "1,900,000₮" and A.whole(12.5) == 13 and A.whole(2.5) == 3,
+    "money() formats whole tögrög; whole() rounds half up")
 
 # ---------------------------------------------- 6. login cannot be brute-forced
 c = A.app.test_client()

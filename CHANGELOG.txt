@@ -1,5 +1,70 @@
 ERP CHANGELOG (single file from 2026-11-24 onward)
 
+==== 2026-11-30 (2): Tap-to-pay panel, warranty card, shop settings ====
+Schema v10 (additive only: new tables settings + warranty_lines, warranty_months on products and categories).
+- Payment is a panel that slides over the cart instead of a popup; products stay visible behind it.
+  No "Add payment" button any more: type an amount (or leave it empty for the rest) and tap the method.
+  Enter in the amount box = cash. Suggested cash amounts (the next round sums above what is due, at most
+  double it) pay in one tap and the change shows straight away in green. Leasing still asks for its note.
+  When fully paid, focus jumps to Complete sale so Enter finishes. /pos/pay and /pos/api/pay treat a
+  blank amount as "pay the rest".
+- Warranty card (receipt → Warranty card): one A4 portrait sheet, one side. Shop and card number at the
+  top, sale date / customer / longest warranty / seller, then every item (sets split into their parts) with
+  serial number, months and valid-until date, amount and signatures, and the warranty terms along the bottom.
+  Always black on white, whatever the screen theme (Plum used to paint the inputs dark). Serials and
+  changed months are typed on the card and saved; sales search finds serial numbers. Refunded items drop
+  off, voided sales have no card. The card prints in Mongolian by default (English on the toggle).
+- Warranty months: per category (Inventory → Categories), per product (overrides the category), and a shop
+  default for the rest.
+- Settings (admin, in the menu): shop name, phones, website, address, default warranty and the terms text
+  printed on the back of the card (## heading, - point).
+- Resuming a held cart now replaces what is on the till instead of adding to it. If the till was not
+  empty, that cart is held first as "Previous cart", so nothing is lost.
+- Inventory: the sorted column's name (e.g. "Үлдэгдэл" with its arrow) no longer slides out of sight.
+- The "Are you sure?" state of Clear and other confirm buttons stays red on hover (it went blank).
+- Mongolian: the warranty card is called "Баталгаат хуудас".
+- Phones (640px and narrower): every data table (inventory, sets, categories, sales, stock log, refund,
+  users) shows each row as a card - the name on top, the other columns as labelled pairs, buttons full
+  width underneath. base.html labels the cells from the header, including rows added by live search.
+  Inventory gets a Sort box on phones, since the column headers are hidden there. The receipt on a phone
+  screen shows each item as name, then "qty × price" and the line total (paper printing is unchanged).
+  Bigger refund +/- buttons, held carts wrap, the "Added" message sits above the cart bar, and the till
+  no longer scrolls sideways. Desktop layout is unchanged.
+- tests/test_warranty.py; the e2e run pays with Enter and saves a warranty card.
+
+==== 2026-11-30: Mongolian, review fixes, today's takings ====
+- Language: Монгол / English in the menu and on the login page (cookie erp-lang, one year). Every page,
+  flash message, payment method, role, stock-log reason and JS message is translated; English is the
+  fallback for anything new. Text lives in translations.py (MN = exact strings, MN_PATTERNS = messages with
+  {values}). tests/test_i18n.py fails if a wrapped string has no Mongolian entry or a pattern loses a value.
+- Sales page shows today's takings (net of refunds, voids excluded) and the sale count.
+- Inventory filter has "No category"; the inventory search honours it too.
+- Fixes: a set price like 12.5 was silently dropped (now refused with a message); deleting a set
+  now retires it (hidden, renamed so the name is free again) instead of removing the row; a held
+  cart could be resumed into two tills at once (now claimed first); a corrupted held payment amount
+  (NaN/inf) crashed the resume; the new-set form crashed; the inventory sets tab ran one query per set;
+  the Sell page loaded every product just for the set builder.
+
+==== 2026-11-29: Refunds, whole-tögrög money, burger menu, category landing, themes ====
+Schema v9 (migrates itself on first boot - BACK UP TURSO FIRST, it rebuilds 5 tables):
+- Money is INTEGER (whole tögrög) in products, sets, sales, sale_items, payments. The migration copies each
+  table with CAST(ROUND(x) AS INTEGER), checks row counts and foreign keys, and runs with foreign keys off
+  so dropping a parent never cascades. If the backend refuses to switch them off it skips (REAL still works)
+  and retries next boot. Amount inputs take whole numbers only; fees and VAT round half up.
+- Refunds: "Refund…" on a receipt (admin / manager PIN). Pick how many of each line go back, or "Refund
+  everything"; choose the payment method, a reason, and whether the items go back on the shelf (stock log
+  reason "refund"). Each line returns its price + its share of the VAT; the last refund takes the exact
+  remainder. A card surcharge is not refunded. New tables refunds / refund_items, sales.refunded.
+  Sales list totals are net of refunds and show PART REFUND / REFUNDED. A sale with a refund can't be voided.
+- The unused shifts table is dropped (only while empty).
+- Menu: the top-bar links moved into a drawer from the burger at the top left (Esc / scrim / ✕ close it).
+- Sell page opens on category cards (plus Sets and "No category") instead of every product, so it no longer
+  loads the whole catalogue. A card opens that shelf; chips switch shelves; typing or scanning still
+  searches everything and Enter adds.
+- Themes, picked in the menu: Auto, Till (light), Night (dark), Sage, Clay (light) and Ocean, Plum (dark).
+- Dropped an unused "sold out" query from every Sell page load.
+- tests/test_refunds.py; the e2e run covers the landing, refunds, the menu and every theme.
+
 ==== 2026-11-28: Frontend redesign ("till roll") ====
 Plan, tokens and handoff notes: docs/REDESIGN.md. Templates + static/style.css only, one backend line
 (/pos/search returns "low" = reorder level).

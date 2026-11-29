@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Something went wrong{% endblock %}
+{% block title %}{{ _('Something went wrong') }}{% endblock %}
 {% block content %}
 <div class="auth">
   <div class="auth-card">
-    <h1>That didn't work</h1>
-    <p class="flash error" role="alert">{{ msg }}</p>
-    <p><a class="btn" href="{{ url_for('pos') }}">Back to the till</a></p>
+    <h1>{{ _("That didn't work") }}</h1>
+    <p class="flash error" role="alert">{{ msg | tr }}</p>
+    <p><a class="btn" href="{{ url_for('pos') }}">{{ _('Back to the till') }}</a></p>
   </div>
 </div>
 {% endblock %}
