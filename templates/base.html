@@ -185,12 +185,19 @@
     e.stopImmediatePropagation();
     f.dataset.armed = "1";
     b.dataset.label = b.textContent;
+    // keep the button exactly as wide as it was: neighbours must not move when it asks
+    var w = b.getBoundingClientRect().width;
+    b.style.width = w + "px";
+    b.style.whiteSpace = "nowrap";
+    b.style.overflow = "hidden";
     b.textContent = ERP.t.sure;
     b.classList.add("warn");
+    for (var size = 1; b.scrollWidth > b.clientWidth + 1 && size > 0.7; size -= 0.05) b.style.fontSize = size.toFixed(2) + "em";
     setTimeout(function () {
       delete f.dataset.armed;
       b.textContent = b.dataset.label;
       b.classList.remove("warn");
+      b.style.width = b.style.whiteSpace = b.style.overflow = b.style.fontSize = "";
     }, 4000);
   }, true);
 

@@ -93,7 +93,7 @@
     </form>
     {% endif %}
     {% if sale['voided_at'] %}
-      <div class="flash error voided" role="status">{{ _('VOIDED {when} by {who}. The stock went back on the shelf and this sale is not counted in takings.', when=sale['voided_at'], who=sale['voided_by'] or '?') }}</div>
+      <div class="flash error voided" role="status">{% if sale['voided_by'] %}{{ _('VOIDED {when} by {who}. The stock went back on the shelf and this sale is not counted in takings.', when=sale['voided_at'], who=sale['voided_by']) }}{% else %}{{ _('VOIDED {when}. The stock went back on the shelf and this sale is not counted in takings.', when=sale['voided_at']) }}{% endif %}</div>
     {% endif %}
     {% if commission %}
       <p class="note">{{ _('Card fees on this sale: {fee}', fee=commission | money) }}{% if surcharge %} {{ _('({fee} paid by the customer)', fee=surcharge | money) }}{% endif %}.</p>

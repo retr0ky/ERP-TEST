@@ -1,5 +1,15 @@
 ERP CHANGELOG (single file from 2026-11-24 onward)
 
+==== 2026-12-05: Screen fixes after a full check (PC, tablet, phone) ====
+- Two-step buttons (Clear, Delete, Void...): asking "Sure?" no longer makes the button wider and pushes
+  its neighbours (the till's Clear ran off the panel). The button keeps its size; MN text is shorter.
+- Phone: "Added: ..." messages show at the top, not over the till's Take payment button.
+- Phone: sales page shows every period button, the "Pick days" calendar too (it was hidden off screen).
+- Phone: account cards no longer spill out on the right; small buttons are finger-sized (38px).
+- Voided receipt: the note spans the button area, and no "?" when it is not known who voided.
+- Loan payment: method and date one under the other, so neither is cut off.
+- Sets table: "Can sell" column header no longer cut off.
+
 ==== 2026-12-05: Import products from the shop's own Excel ====
 - Inventory > Import from Excel (admin only). Takes .xlsx or .csv in whatever layout the shop uses:
   finds the header row under title lines, recognises Mongolian/English column names (Нэр, Зарах үнэ,

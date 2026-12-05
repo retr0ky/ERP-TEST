@@ -21,7 +21,7 @@ MN = {
     "Open menu": "Цэс нээх",
     "Close menu": "Цэс хаах",
     "Close": "Хаах",
-    "Sure?": "Итгэлтэй байна уу?",
+    "Sure?": "Итгэлтэй юу?",
     "Auto": "Автомат",
     "Till": "Цайвар",
     "Night": "Харанхуй",
@@ -656,6 +656,8 @@ MN_PATTERNS = {
     "{name}: need {need}, have {stock}": "{name}: {need} хэрэгтэй, {stock} байна",
     "{name}: the cart needs {need}, only {stock} in stock. Lower the quantity or remove it to sell.":
         "{name}: сагсанд {need} байгаа ч {stock} л үлдсэн. Тоог багасгах эсвэл хасна уу.",
+    "VOIDED {when}. The stock went back on the shelf and this sale is not counted in takings.":
+        "{when}-д цуцалсан. Бараа агуулахад буцсан бөгөөд энэ борлуулалтыг орлогод тооцохгүй.",
     "VOIDED {when} by {who}. The stock went back on the shelf and this sale is not counted in takings.":
         "{when}-д {who} цуцалсан. Бараа агуулахад буцсан бөгөөд энэ борлуулалтыг орлогод тооцохгүй.",
     "This action needs a manager. The PIN unlocks edits, deletes, stock-outs, voids, refunds, sets and accounts on this till for {n} minutes.":

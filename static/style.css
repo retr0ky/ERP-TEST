@@ -813,13 +813,14 @@ html.paying .finder { z-index: 1; }
 .inv.sets td { vertical-align: top; }
 .inv td.setcomps { white-space: normal; }
 .inv td.setcomps div { line-height: 1.6; }
-.inv th.w-setname { width: 220px; } .inv th.w-setprice { width: 130px; } .inv th.w-setsell { width: 96px; }
+.inv th.w-setname { width: 220px; } .inv th.w-setprice { width: 130px; } .inv th.w-setsell { width: 116px; }
 .inv th.w-setsacts { width: 230px; }
 .inv td.name strong { font-weight: 600; }
 .inv.accounts { min-width: 880px; }
 .inv.accounts td { overflow: visible; vertical-align: top; }
 .w-accuser { width: 170px; } .w-accrole { width: 110px; } .w-accactive { width: 100px; } .w-acclast { width: 170px; }
-.actcell { display: grid; gap: .375rem; }
+.actcell { display: grid; grid-template-columns: minmax(0, 1fr); gap: .375rem; }
+.actcell > * { min-width: 0; }      /* a row may shrink to the cell: the box gives way, not the card */
 .actrow { display: flex; gap: .375rem; align-items: center; margin: 0; }
 .actrow select, .actrow input { flex: 1; min-width: 0; min-height: 30px; padding: .25rem .5rem; font-size: var(--t-xs); }
 .actrow .btn { flex: 0 0 auto; }
@@ -848,6 +849,7 @@ html.paying .finder { z-index: 1; }
 .receipt-side form { display: block; margin: 0; }
 .receipt-side form .btn { width: 100%; }
 .receipt-side .note { color: var(--ink-2); font-size: var(--t-sm); margin-top: .5rem; }
+.receipt-side .flash, .receipt-side .note { grid-column: 1 / -1; }   /* messages span the button grid on phones */
 .receipt.paper { padding: 1.5rem 1.5rem 2rem; }
 .receipt h1 { font-family: var(--mono); font-size: var(--t-lg); margin: 0; letter-spacing: 0; }
 .r-head { text-align: center; padding-bottom: 1rem; margin-bottom: .75rem; border-bottom: 1px dashed var(--paper-rule); }
@@ -1039,7 +1041,9 @@ html.paying .finder { z-index: 1; }
 }
 @media (max-width: 860px) {
   /* above the floating cart bar, not on top of it */
-  .erp-toast { bottom: 84px; }
+  /* on phones the bottom is where the till's buttons are: the toast sits over the top bar instead */
+  .erp-toast { top: 8px; bottom: auto; max-width: calc(100vw - 7rem); transform: translate(-50%, -12px); }
+  .erp-toast.show { transform: translate(-50%, 0); }
 }
 /* receipt on a phone screen (not on paper): name on its own line, "2 × 15,000₮" and the
    line total under it, so long product names are not squeezed into a narrow column */
@@ -1232,7 +1236,7 @@ main.wc-main { max-width: none; padding: 1.25rem 1.5rem 4rem; }
 .receipt-side .ls-ret form { display: grid; }
 .ls-pay h2 { margin: 0 0 .125rem; font-size: var(--t-sm); }
 .ls-amount, .ls-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; }
-.ls-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.ls-pair { grid-template-columns: minmax(0, 1fr); }   /* method and date one under the other: side by side both got cut */
 .ls-amount input { font-size: var(--t-md); font-variant-numeric: tabular-nums; text-align: right; }
 .ls-pay input, .ls-pay select { width: 100%; min-width: 0; }
 .ls-ret { border: 1px solid var(--rule); border-radius: var(--r-ctl); background: var(--surface); margin-bottom: .5rem; }
@@ -1317,7 +1321,7 @@ main.wc-main { max-width: none; padding: 1.25rem 1.5rem 4rem; }
 .pd-methods { display: flex; flex-wrap: wrap; gap: .25rem 1rem; font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
 @media (max-width: 560px) {
   .period-bar { flex-wrap: wrap; }
-  .period-chips { flex-basis: 100%; }
+  .period-chips { flex-basis: 100%; flex-wrap: wrap; overflow: visible; }   /* every choice in sight, the calendar too */
   #sales-xlsx { margin-left: auto; }
   .cal { width: 100%; }
 }
@@ -1388,3 +1392,7 @@ tr.st-same td, tr.st-blank td, tr.st-skip td { color: var(--ink-2); }
 .low-alert-go { margin-left: auto; font-weight: 600; white-space: nowrap; }
 .low-alert:hover .low-alert-go, .low-alert:focus-visible .low-alert-go { text-decoration: underline; }
 .low-alert[hidden] { display: none; }
+@media (max-width: 640px) {
+  /* small buttons are still tapped with a finger */
+  .btn.tiny { min-height: 38px; padding-left: .75rem; padding-right: .75rem; }
+}
