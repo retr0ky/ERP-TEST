@@ -1321,3 +1321,70 @@ main.wc-main { max-width: none; padding: 1.25rem 1.5rem 4rem; }
   #sales-xlsx { margin-left: auto; }
   .cal { width: 100%; }
 }
+
+/* ---- import products from a spreadsheet ---- */
+.imp-drop {
+  display: flex; flex-direction: column; align-items: center; gap: .375rem; padding: 2rem 1rem; margin-bottom: 1.25rem;
+  border: 2px dashed var(--rule-strong); border-radius: var(--r-panel); background: var(--surface); cursor: pointer; text-align: center;
+  transition: border-color .15s, background .15s;
+}
+.imp-drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.imp-drop svg { width: 28px; height: 28px; color: var(--ink-2); }
+.imp-drop-main { font-weight: 600; }
+.imp-drop:hover, .imp-drop.drag, .imp-drop:focus-within { border-color: var(--ink); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.imp-drop.has-file { flex-direction: row; justify-content: center; padding: .75rem 1rem; border-style: solid; }
+.imp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: .75rem; }
+.imp-inline { display: inline-flex; align-items: center; gap: .5rem; font-size: var(--t-sm); color: var(--ink-2); }
+.imp-inline select { min-width: 0; max-width: 22rem; }
+.imp-flag { font-size: var(--t-xs); padding: .25rem .5rem; border-radius: 4px; background: color-mix(in srgb, var(--ok) 14%, var(--surface)); }
+.imp-h { margin: .5rem 0; }
+.imp-map-wrap { margin-bottom: 1rem; }
+table.imp-map { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: var(--t-sm); }
+table.imp-map th, table.imp-map td { padding: .5rem .625rem; border-bottom: 1px solid var(--rule); max-width: 16rem; text-align: left; vertical-align: top; }
+table.imp-map td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+table.imp-map th { background: var(--surface-2); font-weight: 400; }
+table.imp-map th.on { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); }
+table.imp-map th.off .imp-head, table.imp-map td.off { color: var(--ink-2); opacity: .6; }
+.imp-head { font-weight: 600; margin-bottom: .375rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.imp-map select { width: 100%; min-width: 8.5rem; }
+.imp-guess { font-size: var(--t-xs); color: var(--ink-2); margin-top: .25rem; font-style: italic; }
+.imp-opts { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; margin-bottom: 1.25rem; }
+.imp-opts fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: .375rem; }
+.imp-opts legend { font-weight: 600; margin-bottom: .375rem; font-size: var(--t-sm); }
+.imp-opts label { display: flex; align-items: center; gap: .5rem; font-size: var(--t-sm); }
+#imp-result.is-loading { opacity: .6; transition: opacity .15s; }
+.imp-sum { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+.imp-chip { padding: .375rem .75rem; border-radius: 999px; border: 1px solid var(--rule); background: var(--surface); font-size: var(--t-sm); }
+.imp-chip b { font-variant-numeric: tabular-nums; }
+.imp-filter { display: flex; gap: .375rem; margin-bottom: .5rem; }
+.imp-filter .chip-toggle { min-height: 34px; background: var(--surface); color: var(--ink); font: inherit; font-size: var(--t-sm); cursor: pointer; }
+.imp-filter .chip-toggle.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+table.imp-rows { width: 100%; font-size: var(--t-sm); }
+table.imp-rows td { vertical-align: top; }
+.imp-st { display: inline-block; padding: .1rem .45rem; border-radius: 4px; font-size: var(--t-xs); font-weight: 600; white-space: nowrap;
+          background: var(--surface-2); color: var(--ink-2); }
+.imp-st.st-new, .imp-chip.st-new { background: color-mix(in srgb, var(--ok) 16%, var(--surface)); color: var(--ink); }
+.imp-st.st-update, .imp-chip.st-update { background: color-mix(in srgb, var(--accent) 30%, var(--surface)); color: var(--ink); }
+.imp-st.st-error, .imp-chip.st-error { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: var(--danger); }
+.imp-st.st-heading { font-style: italic; }
+tr.st-same td, tr.st-blank td, tr.st-skip td { color: var(--ink-2); }
+.imp-go { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+          margin-top: .75rem; padding: .75rem 0; background: var(--bg); border-top: 1px solid var(--rule); }
+.imp-go .bad { color: var(--danger); font-weight: 600; }
+@media (max-width: 560px) { .imp-go .btn.big { width: 100%; } }
+@media (max-width: 560px) {
+  .imp-inline { flex-wrap: wrap; width: 100%; }
+  .imp-inline select { max-width: 100%; width: 100%; }
+}
+
+/* ---- "N products are running low" on the inventory page ---- */
+.low-alert {
+  display: flex; align-items: center; gap: .625rem; margin-bottom: .75rem; padding: .625rem .875rem;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--rule)); border-radius: var(--r-panel);
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface)); color: var(--ink); text-decoration: none; font-size: var(--t-sm);
+}
+.low-alert svg { width: 18px; height: 18px; flex: none; color: var(--danger); }
+.low-alert b { font-variant-numeric: tabular-nums; }
+.low-alert-go { margin-left: auto; font-weight: 600; white-space: nowrap; }
+.low-alert:hover .low-alert-go, .low-alert:focus-visible .low-alert-go { text-decoration: underline; }
+.low-alert[hidden] { display: none; }

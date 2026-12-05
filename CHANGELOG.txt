@@ -1,5 +1,21 @@
 ERP CHANGELOG (single file from 2026-11-24 onward)
 
+==== 2026-12-05: Import products from the shop's own Excel ====
+- Inventory > Import from Excel (admin only). Takes .xlsx or .csv in whatever layout the shop uses:
+  finds the header row under title lines, recognises Mongolian/English column names (Нэр, Зарах үнэ,
+  Авсан үнэ, Үлдэгдэл, Код, Баркод, Ангилал...), and guesses from the values when the names say nothing.
+  Every column can be corrected; the choice is remembered for files with the same layout.
+- Understands "25,000₮", "1 200 000", "580.000", "5ш", barcodes Excel stored as numbers, merged category
+  cells, category heading lines ("CPU" alone on a line), total lines ("Нийт") and repeated headers.
+- Preview before anything is written: New / Update / No change / Skipped (same product twice) / Problem,
+  with the reason. Existing products are matched by code, then barcode, then name.
+  Options: update existing products or leave them; the quantity is the stock count, or a delivery to add.
+- Saved in one go (all or nothing); every stock change is in the stock log as "imported from Excel".
+  New categories and suppliers are created. A blank template can be downloaded.
+- Old .xls files are not read yet - save them as .xlsx.
+- Inventory: a red notice "N products are running low" above the filters (all active products at or under
+  their reorder level, whatever is searched); "Show them" turns on the low-stock filter.
+
 ==== 2026-12-05: Sales by day + sales Excel ====
 - Sales page: All / Today / Yesterday / This week (from Monday) / This month buttons, and "Pick days": a month
   calendar where every day shows its takings and busier days are warmer. Tap a day to see it, tap a second

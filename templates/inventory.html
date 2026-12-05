@@ -14,6 +14,7 @@
   <span class="spacer"></span>
   {% if tab == 'products' %}<a class="btn ghost no-print" id="inv-export" download
      href="{{ url_for('inventory_export', q=q or None, cat=cat_id, low=low or None, sort=sort, sdir=sdir) }}">{{ _('Export to Excel') }}</a>{% endif %}
+  {% if tab == 'products' and is_admin %}<a class="btn ghost no-print" href="{{ url_for('inventory_import') }}">{{ _('Import from Excel') }}</a>{% endif %}
   {% if tab == 'sets' and is_admin %}<a class="btn no-print" href="{{ url_for('set_new') }}">{{ _('New set') }}</a>
   {% elif tab != 'categories' %}<a class="btn no-print" href="{{ url_for('product_new') }}">{{ _('Add product') }}</a>{% endif %}
 </div>
@@ -26,6 +27,13 @@
 </nav>
 
 {% if tab == 'products' %}
+  {% if low_total and low not in ('1','on','yes') %}
+  <a class="low-alert no-print" id="low-alert" href="{{ url_for('inventory', low=1) }}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+    <span>{{ _('{n} products are running low', n='<b>%d</b>'|format(low_total))|safe }}</span>
+    <span class="low-alert-go">{{ _('Show them') }}</span>
+  </a>
+  {% endif %}
   <form method="get" class="toolbar no-print" role="search">
     <input type="hidden" name="tab" value="products">
     <label class="search-field grow">
@@ -298,7 +306,18 @@
     timer = setTimeout(run, 200);
   });
   if (catSel) catSel.addEventListener('change', run);
-  if (lowBox) lowBox.addEventListener('change', run);
+  if (lowBox) lowBox.addEventListener('change', function () {
+    const a = document.getElementById('low-alert');
+    if (a) a.hidden = lowBox.checked;
+    run();
+  });
+  const alertLink = document.getElementById('low-alert');
+  if (alertLink && lowBox) alertLink.addEventListener('click', function (e) {
+    e.preventDefault();
+    lowBox.checked = true;
+    alertLink.hidden = true;
+    run();
+  });
 })();
 </script>
 {% endblock %}

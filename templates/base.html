@@ -218,7 +218,7 @@
      small label (data-label), so the CSS can show "Price 15,000₮" instead of a column.
      Rows added later (live search) are labelled as they arrive. */
   (function () {
-    var SKIP = "table.plain, table.pays, table.wc-table";
+    var SKIP = "table.plain, table.pays, table.wc-table, table.imp-map";
     function label(table) {
       if (table.matches(SKIP) || !table.tHead) return;
       var names = [];

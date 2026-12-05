@@ -384,7 +384,9 @@ HELD_SCHEMA = 1        # bump when the held-cart blob layout changes; resume ref
 ADMIN_ONLY = {"product_edit", "product_delete", "product_purge", "product_restore",
               "category_edit", "category_delete", "set_new", "set_edit", "set_delete",
               "sale_void", "sale_refund", "accounts", "account_new", "account_update", "account_toggle",
-              "account_delete", "logs", "shop_settings", "stall_new", "stall_update", "stall_delete", "loan_cancel", "sales_export"}
+              "account_delete", "logs", "shop_settings", "stall_new", "stall_update", "stall_delete", "loan_cancel", "sales_export",
+              "inventory_import", "inventory_import_template", "inventory_import_read",
+              "inventory_import_check", "inventory_import_apply"}
 
 @app.before_request
 def csrf_gate():
@@ -1482,9 +1484,10 @@ def inventory():
     cat_id = to_int(request.args.get("cat"))
     low = request.args.get("low", "")
     rows, low_count = product_rows(q, cat_id, low, sort, sdir)
+    low_total = d.execute("SELECT COUNT(*) FROM products WHERE active = 1 AND qty <= low_stock_at").fetchone()[0]
 
     return render_template("inventory.html", tab="products", products=rows, q=q,
-                           cat_id=cat_id, low=low, low_count=low_count,
+                           cat_id=cat_id, low=low, low_count=low_count, low_total=low_total,
                            categories=categories, sort=sort, sdir=sdir)
 
 
@@ -1544,6 +1547,272 @@ def inventory_export():
     buf.seek(0)
     return send_file(buf, as_attachment=True, download_name=f"inventory-{now_local()[:10]}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ------------------------------------------------- import from the shop's own spreadsheet
+# importer.py understands the file; these routes are the three steps around it:
+# read (file -> rows + a guess), check (what each row would do, nothing written), apply.
+IMPORT_MAX_BYTES = 8 * 1024 * 1024
+IMPORT_FIELDS_HELP = ["Name", "SKU", "Barcode", "Category", "Supplier", "Cost", "Price", "Qty"]
+IMPORT_CHANGE_LABELS = {"name": "Name", "sku": "SKU", "barcode": "Barcode", "category": "Category",
+                        "supplier": "Supplier", "cost": "Cost", "price": "Price", "qty": "Qty", "restore": "restored"}
+
+
+def import_existing(conn):
+    return [dict(r) for r in conn.execute(
+        "SELECT p.id, p.name, p.sku, p.barcode, p.brand, p.qty, p.price, p.cost, p.active,"
+        "       c.name AS category, s.name AS supplier"
+        " FROM products p LEFT JOIN categories c ON c.id = p.category_id"
+        " LEFT JOIN suppliers s ON s.id = p.supplier_id").fetchall()]
+
+
+def import_map_key(rows, header):
+    import hashlib
+    import importer
+    return "import_map:" + hashlib.sha1(importer.signature(rows, header).encode()).hexdigest()[:16]
+
+
+@app.route("/inventory/import")
+def inventory_import():
+    return render_template("import.html", max_mb=IMPORT_MAX_BYTES // (1024 * 1024))
+
+
+@app.route("/inventory/import/template.xlsx")
+def inventory_import_template():
+    from io import BytesIO
+    from flask import send_file
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    wb = Workbook()
+    ws = wb.active
+    ws.title = tr("Products")[:31]
+    ws.append([tr(h) for h in IMPORT_FIELDS_HELP])
+    ws.append([tr("Example: 120mm fan"), "FAN-120", "8801234567890", tr("Fan"), None, 18000, 25000, 10])
+    for cell in ws[1]:
+        cell.font = Font(bold=True)
+    for col, width in zip("ABCDEFGH", (34, 14, 16, 16, 16, 12, 12, 8)):
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = "A2"
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name="products-template.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.route("/inventory/import/read", methods=["POST"])
+def inventory_import_read():
+    import importer
+    f = request.files.get("file")
+    if f is None or not f.filename:
+        return jsonify(ok=False, error=tr("Pick an Excel (.xlsx) or CSV file.")), 400
+    data = f.read(IMPORT_MAX_BYTES + 1)
+    if len(data) > IMPORT_MAX_BYTES:
+        return jsonify(ok=False, error=tr("The file is larger than {n} MB.", n=IMPORT_MAX_BYTES // (1024 * 1024))), 400
+    try:
+        book = importer.read_file(f.filename, data)
+    except ValueError as exc:
+        return jsonify(ok=False, error=tr(str(exc))), 400
+    except Exception:
+        app.logger.exception("import: could not read %s", f.filename)
+        return jsonify(ok=False, error=tr("This file could not be opened as Excel.")), 400
+    sheets = []
+    for sh in book:
+        rows = [[c if isinstance(c, (int, float)) and not isinstance(c, bool) else (None if c is None else str(c))
+                 for c in r] for r in sh["rows"]]
+        header = importer.find_header(rows)
+        mapping, how = importer.guess_mapping(rows, header)
+        mapping = {str(k): v for k, v in mapping.items()}
+        how = {str(k): v for k, v in how.items()}
+        saved = db().execute("SELECT value FROM settings WHERE key = ?", (import_map_key(rows, header),)).fetchone()
+        remembered = False
+        if saved:
+            try:
+                mapping, how, remembered = json.loads(saved[0])["mapping"], {}, True
+            except (ValueError, KeyError, TypeError):
+                pass
+        sheets.append({"name": sh["name"], "rows": rows, "header": header, "mapping": mapping, "how": how,
+                       "remembered": remembered})
+    best = max(range(len(sheets)), key=lambda i: (len(sheets[i]["mapping"]), len(sheets[i]["rows"])), default=0)
+    return jsonify(ok=True, filename=f.filename, sheets=sheets, sheet=best)
+
+
+def import_request():
+    """The check/apply body, validated: (rows, header, mapping, update_existing, qty_mode, filename) or an error."""
+    import importer
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return None, "Send the import as JSON."
+    rows = body.get("rows")
+    if not isinstance(rows, list) or len(rows) > importer.MAX_ROWS or not all(isinstance(r, list) for r in rows):
+        return None, "The rows are missing or too many."
+    clean = []
+    for r in rows:
+        clean.append([c if isinstance(c, (int, float)) and not isinstance(c, bool) else
+                      (None if c is None else str(c)[:500]) for c in r[:importer.MAX_COLS]])
+    header = body.get("header")
+    if not isinstance(header, int) or not 0 <= header < len(clean):
+        return None, "Pick the row that holds the column names."
+    raw = body.get("mapping")
+    if not isinstance(raw, dict):
+        return None, "Say which column is which."
+    mapping = {}
+    for k, v in raw.items():
+        col = to_int(k)
+        if col is None or not 0 <= col < importer.MAX_COLS or v not in importer.FIELDS:
+            return None, "Unknown column choice."
+        if v in mapping.values():
+            return None, "Each kind of value can come from one column only."
+        mapping[col] = v
+    mode = body.get("qty_mode") if body.get("qty_mode") in ("set", "add") else "set"
+    return (clean, header, mapping, bool(body.get("update_existing", True)), mode,
+            str(body.get("filename") or "")[:120]), None
+
+
+def import_plan(req):
+    import importer
+    rows, header, mapping, update, mode, _ = req
+    return importer.plan(rows, header, mapping, import_existing(db()), update_existing=update, qty_mode=mode)
+
+
+@app.route("/inventory/import/check", methods=["POST"])
+def inventory_import_check():
+    import importer
+    req, err = import_request()
+    if err:
+        return jsonify(ok=False, error=tr(err)), 400
+    how = None
+    if (request.get_json(silent=True) or {}).get("guess"):
+        # the header row was changed: guess the columns again from that row
+        mapping, how = importer.guess_mapping(req[0], req[1])
+        req = (req[0], req[1], mapping, *req[3:])
+    p = import_plan(req)
+    out = p["rows"]
+    # every problem row, and the first 300 rows of the rest, is plenty for a preview
+    shown = [r for r in out if r["status"] in ("error", "skip")] + [r for r in out if r["status"] not in ("error", "skip")][:300]
+    shown.sort(key=lambda r: r["line"])
+    for r in shown:
+        if r["status"] == "update":
+            r["note"] = ", ".join(tr(IMPORT_CHANGE_LABELS.get(c, c)) for c in r.get("changes") or [])
+        else:
+            r["note"] = "; ".join(tr(part) for part in (r.get("note") or "").split("; ") if part)
+    return jsonify(ok=True, summary=p["summary"], rows=shown, total=len(out),
+                   has_name="name" in req[2].values(),
+                   mapping={str(k): v for k, v in req[2].items()} if how is not None else None,
+                   how={str(k): v for k, v in how.items()} if how is not None else None)
+
+
+@app.route("/inventory/import/apply", methods=["POST"])
+def inventory_import_apply():
+    import importer
+    req, err = import_request()
+    if err:
+        return jsonify(ok=False, error=tr(err)), 400
+    rows, header, mapping, update, mode, filename = req
+    if "name" not in mapping.values():
+        return jsonify(ok=False, error=tr("Pick the column that holds the product name.")), 400
+    conn = db()
+    plan = import_plan(req)
+    todo = [r for r in plan["rows"] if r["status"] in ("new", "update")]
+    who, at = actor(), now_local()
+    reason = "imported from Excel"
+
+    cats = {importer.fold(r["name"]): r["name"] for r in conn.execute("SELECT name FROM categories").fetchall()}
+    sups = {importer.fold(r["name"]): r["name"] for r in conn.execute("SELECT name FROM suppliers").fetchall()}
+    stmts = []
+
+    def cat_name(v):
+        if not v:
+            return None
+        k = importer.fold(v)
+        if k not in cats:
+            cats[k] = v
+            stmts.append(("INSERT OR IGNORE INTO categories (name) VALUES (?)", (v,)))
+        return cats[k]
+
+    def sup_name(v):
+        if not v:
+            return None
+        k = importer.fold(v)
+        if k not in sups:
+            sups[k] = v
+            stmts.append(("INSERT INTO suppliers (name) VALUES (?)", (v,)))
+        return sups[k]
+
+    CAT = "(SELECT id FROM categories WHERE name = ?)"
+    SUP = "(SELECT id FROM suppliers WHERE name = ? ORDER BY id LIMIT 1)"
+    existing = {p["id"]: p for p in import_existing(conn)}
+    seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'products'").fetchone()
+    top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM products").fetchone()[0]
+    next_id = max(int(seq[0]) if seq else 0, int(top or 0)) + 1
+    added = updated = 0
+    for r in todo:
+        cname, sname = cat_name(r.get("category")), sup_name(r.get("supplier"))
+        if r["status"] == "new":
+            pid, next_id = next_id, next_id + 1
+            qty = r.get("qty") or 0
+            stmts.append((f"""INSERT INTO products (id, sku, name, cost, price, qty, barcode, category_id, supplier_id,
+                                                    active, n_search, n_sku, n_barcode, created_at)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, {CAT}, {SUP}, 1, ?, ?, ?, ?)""",
+                          (pid, r["sku"], r["name"], r.get("cost") or 0, r.get("price") or 0, qty, r["barcode"],
+                           cname, sname, *product_stamp(r["sku"], r["name"], r["barcode"], None), at)))
+            if qty:
+                stmts.append(("INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor, created_at)"
+                              " VALUES (?, 0, ?, ?, ?, ?, ?)", (pid, qty, qty, reason, who, at)))
+            added += 1
+            continue
+        old = existing[r["id"]]
+        ch = set(r.get("changes") or [])
+        sets, args = [], []
+        name = r["name"] if "name" in ch else old["name"]
+        sku = r["sku"] if "sku" in ch else old["sku"]
+        barcode = r["barcode"] if "barcode" in ch else old["barcode"]
+        for f, v in (("name", name), ("sku", sku), ("barcode", barcode)):
+            if f in ch:
+                sets.append(f"{f} = ?")
+                args.append(v)
+        for f in ("cost", "price"):
+            if f in ch:
+                sets.append(f"{f} = ?")
+                args.append(r[f])
+        if "category" in ch:
+            sets.append(f"category_id = {CAT}")
+            args.append(cname)
+        if "supplier" in ch:
+            sets.append(f"supplier_id = {SUP}")
+            args.append(sname)
+        if "restore" in ch:
+            sets.append("active = 1")
+        if "qty" in ch:
+            if mode == "add":
+                stmts.append(("INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor, created_at)"
+                              " SELECT id, qty, qty + ?, ?, ?, ?, ? FROM products WHERE id = ?",
+                              (r["qty"], r["qty"], reason, who, at, r["id"])))
+                sets.append("qty = qty + ?")
+                args.append(r["qty"])
+            else:
+                stmts.append(("INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor, created_at)"
+                              " SELECT id, qty, ?, ? - qty, ?, ?, ? FROM products WHERE id = ? AND qty <> ?",
+                              (r["new_qty"], r["new_qty"], reason, who, at, r["id"], r["new_qty"])))
+                sets.append("qty = ?")
+                args.append(r["new_qty"])
+        sets.append("n_search = ?, n_sku = ?, n_barcode = ?")
+        args += list(product_stamp(sku, name, barcode, old.get("brand")))
+        stmts.append((f"UPDATE products SET {', '.join(sets)} WHERE id = ?", (*args, r["id"])))
+        updated += 1
+    stmts.append(("INSERT INTO settings (key, value) VALUES (?, ?)"
+                  " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                  (import_map_key(rows, header), json.dumps({"mapping": {str(k): v for k, v in mapping.items()}}))))
+    try:
+        conn.script(stmts)
+    except sqlite3.IntegrityError as exc:
+        conn.rollback()
+        app.logger.warning("import aborted: %s", exc)
+        msg = ("A code (SKU) in the file is already used by another product - nothing was imported."
+               if "sku" in str(exc).lower() else "The import could not be saved - nothing was imported.")
+        return jsonify(ok=False, error=tr(msg)), 400
+    flash(f"Imported from {filename or 'Excel'}: {added} new, {updated} updated.", "ok")
+    return jsonify(ok=True, added=added, updated=updated, redirect=url_for("inventory"))
 
 
 @app.route("/inventory/search")
