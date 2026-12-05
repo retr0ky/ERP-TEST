@@ -1,5 +1,81 @@
 ERP CHANGELOG (single file from 2026-11-24 onward)
 
+==== 2026-12-05: Sales by day + sales Excel ====
+- Sales page: All / Today / Yesterday / This week (from Monday) / This month buttons, and "Pick days": a month
+  calendar where every day shows its takings and busier days are warmer. Tap a day to see it, tap a second
+  day for everything in between. Applied live; search and Discounted work inside the chosen days, and the
+  pager, reload and Discounted link keep them. A summary shows the period's takings, sale count, money by
+  payment type (change handed back comes off cash, so the split adds up to the takings) and refunds.
+- Excel (admins only; a cashier gets the PIN prompt): the same days/search/Discounted as on screen. Sheet
+  "Sales": one row per sale - date, time, items, discount, VAT, total, refunded, net, a column per payment
+  type, customer, status - with a totals row (voided sales listed but not counted). Sheet "Items sold":
+  one row per line. File name shows the period, e.g. sales-2026-12-01_2026-12-05.xlsx.
+- Back / Forward (browser buttons, mouse 4/5): pages are no longer restored from a saved copy. Going back
+  after a sale used to show the finished sale's cart with "Paid in full" still open; now every page is
+  fetched as it is now (Cache-Control: no-store on pages, plus a reload if a browser restores one anyway).
+  A cart in progress is kept as before. Bonus: after logging out, Back shows the login page, not shop data.
+- Final review fixes: the manager-PIN prompt now keeps the page's ?query (dates) and the sales Excel accepts
+  the PIN and goes on to the download (was a 405 error); sync_to_turso.py reads a snapshot copy of the source
+  and never upgrades the original file in place; a sale or loan whose one-time token was already used by the
+  other kind (reply lost) now gets a fresh token instead of failing with "try again".
+
+==== 2026-12-05: Keyboard on the Sell page, no double sales, full sync script ====
+Schema v13 (additive only: submit_tokens).
+- Sell page keyboard: arrows move a selection over the category cards (Enter opens one), the shelf and
+  search results (Enter adds). Up/down follow the grid row by row, left/right step one tile once the
+  arrows are in use (while typing they still move the text cursor). Backspace or Esc on an empty box goes
+  back to the categories. The selected tile is filled and carries a small Enter mark (not on phones).
+  Barcode scans work as before.
+- A sale or loan is recorded once even if the same request arrives twice (network retry, two tabs, a
+  replayed cookie): each till session carries a one-time token stored with the sale/loan; a repeat shows
+  the first sale/loan ("already recorded") instead of selling or lending again.
+- sync_to_turso.py now copies every data table (refunds, warranty serials, users, settings, stalls and
+  loans were missing), parents before children; --dry-run, --source FILE, --target FILE (rehearse into a
+  local file), asks before writing to Turso. On a brand-new hosted database the shop's own accounts replace
+  the starting admin. Settings the target already has are never overwritten (they are listed).
+- Motion (all short, all off with the system's reduce-motion setting): a discount given on a cart line
+  pops the new total and strikes the old price through left to right while the total counts down; the
+  discount box, "goods coming back" and a stall's edit row open with a short slide; the big "to pay"
+  number ticks when a payment line is added or removed (it follows typing instantly); a PAID / VOID /
+  REFUNDED stamp lands only the first time that page is seen, after that it just sits there.
+
+==== 2026-12-04: Internal loans to stalls, inventory Excel export, line discounts ====
+Schema v12 (additive only: stalls, loans, loan_items, loan_payments, loan_returns; loan_id on inventory_logs;
+discount on sales and sale_items).
+- Loans menu (Зээл): open / closed loans, total still owed.
+- Till: Lend button next to Take payment. Pick a stall, adjust the price per line (retail shown,
+  struck through when lowered) and an optional note. No due date, no % button.
+  Stock leaves at once; the loan is not a sale. Cashiers can lend.
+- Loan page is a till-paper slip: items, total, returned, paid and what is still owed, one combined
+  history of payments and returns; the actions sit beside it (one column on phones).
+- Line discounts at the till: tap "Discount" under any cart line (item or set) and type a tögrög amount;
+  any cashier can. It comes off that line only (never below 0), shows struck-through in the cart, on the
+  receipt and in the payment panel ("Includes discount"). VAT is worked out on the discounted goods.
+  Refunds pay back the discounted price. Held carts keep their discounts. Sales list: discounted sales
+  carry a -amount badge, and the "Discounted" chip shows only those. Lending starts from the net price.
+- Loan page: record repayments (amount, method, date, note), take back unsold goods (restocked, debt
+  drops, never below what was already paid), print a hand-over slip with signature lines. Admins
+  can cancel a loan with no payments. Paid off -> one ordinary sale with the repayments as its payments.
+  That sale links back to its loan and cannot be voided (refund it instead). Lend is refused while the
+  till already has payment lines, and for a loan worth 0. Leasing is not offered for repayments.
+- Stalls page: Edit opens a labelled form under the row. No active/inactive switch any more - Delete
+  instead (admins, with confirm): a stall with no loans is removed, one with past loans is hidden (its
+  old loans keep the name; adding the same name again brings it back), one with an open loan is refused.
+- Review fixes: a line discount shrinks with the quantity (20,000 off 3, two put back -> 6,667 off the one
+  left; it never turns an item free and never grows past what was typed); the Discounted filter now holds
+  while searching; the lend price after a discount rounds down; refunding a loan payoff sale no longer ticks
+  "back in stock" by default (the goods are at the stall); loan payments cannot be dated in the future;
+  loan cancel also refuses if a 0-priced line was returned meanwhile.
+- Phones: Take payment / Lend / Clear no longer overflow the screen - Take payment gets its own row.
+- Stock log: loan moves are translated and link to their loan.
+- Fix (phones): the VAT row in the payment panel was cut off while the keyboard was up. The panel body
+  now scrolls instead of squashing the totals box.
+- Fix (phones): POS, Inventory and Stock log no longer put the cursor in the search box on touch screens,
+  so the keyboard stays down when a page opens. Computers still get the cursor there (scanner flow).
+- Stalls page (admin edits): name, contact, note, active; shows what each stall owes.
+- Inventory -> Export to Excel: products with the current filters, qty on loan and stock value.
+  New dependency: openpyxl.
+
 ==== 2026-11-30 (2): Tap-to-pay panel, warranty card, shop settings ====
 Schema v10 (additive only: new tables settings + warranty_lines, warranty_months on products and categories).
 - Payment is a panel that slides over the cart instead of a popup; products stay visible behind it.

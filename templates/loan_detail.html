@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}{{ loan['ref'] }}{% endblock %}
+{% block content %}
+{# The loan as a slip of till paper (same look as a receipt), with only the actions beside it. #}
+<div class="receipt-wrap">
+  <article class="receipt paper loan-slip">
+    <header class="r-head">
+      <h1>{{ loan['ref'] }}</h1>
+      <div class="ls-stall">{{ loan['stall'] }}{% if loan['stall_contact'] %} <span class="muted">{{ loan['stall_contact'] }}</span>{% endif %}</div>
+      <div class="muted small">{{ loan['created_at'][:16] }}{% if loan['actor'] %}, {{ loan['actor'] }}{% endif %}</div>
+      {% if loan['note'] %}<div class="muted small">{{ loan['note'] }}</div>{% endif %}
+    </header>
+    {% if loan['status'] == 'paid' %}<div class="void-stamp ok" aria-hidden="true">{{ _('PAID') }}</div>
+    {% elif loan['status'] == 'cancelled' %}<div class="void-stamp" aria-hidden="true">{{ _('CANCELLED') }}</div>{% endif %}
+
+    <table class="plain rc-items">
+      <thead><tr><th>{{ _('Item') }}</th><th class="num">{{ _('Qty') }}</th><th class="num">{{ _('Price') }}</th><th class="num">{{ _('Total') }}</th></tr></thead>
+      <tbody>
+      {% for it in items %}
+        <tr>
+          <td>{{ it['name'] }}
+            {% if it['returned_qty'] %}<div class="paynote">{{ _('{n} returned', n=it['returned_qty']) }}</div>{% endif %}</td>
+          <td class="num">{{ it['qty'] }}</td>
+          <td class="num">{{ it['price'] | money }}{% if it['price'] < it['retail'] %}<div class="paynote"><s>{{ it['retail'] | money }}</s></div>{% endif %}</td>
+          <td class="num">{{ (it['price'] * it['qty']) | money }}</td>
+        </tr>
+      {% endfor %}
+      <tr class="sumrow first"><td colspan="3">{{ _('Total') }}</td><td class="num">{{ loan['total'] | money }}</td></tr>
+      {% if loan['returned_amount'] %}<tr class="sumrow"><td colspan="3">{{ _('Returned') }}</td><td class="num">−{{ loan['returned_amount'] | money }}</td></tr>{% endif %}
+      {% if loan['repaid'] %}<tr class="sumrow"><td colspan="3">{{ _('Paid') }}</td><td class="num">−{{ loan['repaid'] | money }}</td></tr>{% endif %}
+      <tr class="sumrow grand-row"><td colspan="3">{{ _('Owes') }}</td><td class="num">{{ loan['balance'] | money }}</td></tr>
+      </tbody>
+    </table>
+
+    {% if history %}
+    <h2>{{ _('History') }}</h2>
+    <table class="plain ls-hist">
+      <tbody>
+      {% for h in history %}
+        <tr class="hist-row {{ h['kind'] }}">
+          <td class="ls-day">{{ h['day'][5:] }}</td>
+          <td>{% if h['kind'] == 'pay' %}{{ PAY_METHODS.get(h['method'], h['method']) }}{% else %}{{ _('Returned') }}: {{ h['name'] }} ×{{ h['qty'] }}{% endif %}
+            {% if h.get('note') %}<div class="paynote">{{ h['note'] }}</div>{% endif %}</td>
+          <td class="num">−{{ h['amount'] | money }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    <div class="sign">
+      <div><span>{{ _('Given by') }}</span><i></i></div>
+      <div><span>{{ _('Received by') }}</span><i></i></div>
+    </div>
+  </article>
+
+  <aside class="receipt-side no-print">
+    {% if loan['status'] == 'open' %}
+      <form method="post" action="{{ url_for('loan_pay', lid=loan['id']) }}" class="ls-pay" data-once>
+{{ csrf_field }}
+        <h2>{{ _('Record a payment') }}</h2>
+        <div class="ls-amount">
+          <input name="amount" type="text" inputmode="numeric" required autocomplete="off"
+                 placeholder="{{ loan['balance'] | int }}" data-max="{{ loan['balance'] | int }}" aria-label="{{ _('Amount') }}">
+          <button type="button" class="btn ghost" onclick="this.form.amount.value=this.form.amount.dataset.max">{{ _('All of it') }}</button>
+        </div>
+        <div class="ls-pair">
+          <select name="method" aria-label="{{ _('Method') }}">{% for m in pay_methods %}<option value="{{ m['key'] }}">{{ m['label'] | tr }}</option>{% endfor %}</select>
+          <input name="paid_on" type="date" value="{{ today }}" max="{{ today }}" required aria-label="{{ _('Date') }}">
+        </div>
+        <input name="note" type="text" maxlength="300" autocomplete="off" placeholder="{{ _('Note (optional)') }}" aria-label="{{ _('Note') }}">
+        <button class="btn big">{{ _('Record payment') }}</button>
+      </form>
+
+      <details class="ls-ret">
+        <summary>{{ _('Goods coming back') }}</summary>
+        <form method="post" action="{{ url_for('loan_return', lid=loan['id']) }}" data-once>
+{{ csrf_field }}
+          {% for it in items if it['left'] > 0 %}
+          <label class="ls-retrow"><span>{{ it['name'] }}</span>
+            <input name="ret_{{ it['id'] }}" type="number" min="0" max="{{ it['left'] }}" value="0" inputmode="numeric"
+                   aria-label="{{ it['name'] }}: {{ _('return 0 to {n}', n=it['left']) }}"><span class="muted">/ {{ it['left'] }}</span></label>
+          {% endfor %}
+          <button class="btn ghost">{{ _('Take back') }}</button>
+        </form>
+      </details>
+    {% elif loan['sale_id'] %}
+      <a class="btn big" href="{{ url_for('receipt', sale_id=loan['sale_id']) }}">{{ _('Open the sale') }}</a>
+    {% endif %}
+
+    <button type="button" class="btn ghost" onclick="window.print()">{{ _('Print') }}</button>
+    <a class="btn ghost" href="{{ url_for('loans') }}">{{ _('Loans') }}</a>
+
+    {% if loan['status'] == 'open' and is_admin and not loan['repaid'] %}
+    <form method="post" action="{{ url_for('loan_cancel', lid=loan['id']) }}" data-confirm="1">
+{{ csrf_field }}
+      <button class="btn danger">{{ _('Cancel this loan') }}</button>
+    </form>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

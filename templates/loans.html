@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ _('Loans') }}{% endblock %}
+{% block mainclass %}wide{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>{{ _('Loans') }}</h1>
+  <span class="spacer"></span>
+  <a class="btn ghost no-print" href="{{ url_for('stalls') }}">{{ _('Stalls') }}</a>
+</div>
+<p class="lede">{{ _('Goods given to your stalls from the till. Stock is already out; it becomes a sale when the stall has paid in full.') }}</p>
+
+<nav class="tabs no-print" aria-label="{{ _('Loans') }}">
+  <a class="tab {{ 'on' if tab == 'open' }}" href="{{ url_for('loans') }}">{{ _('Open') }}</a>
+  <a class="tab {{ 'on' if tab == 'closed' }}" href="{{ url_for('loans', tab='closed') }}">{{ _('Closed') }}</a>
+</nav>
+
+{% if tab == 'open' %}
+<p class="loan-outstanding">{{ _('Still owed') }} <b>{{ outstanding | money }}</b></p>
+{% endif %}
+
+<div class="table-wrap">
+<table class="inv loans">
+  <thead><tr>
+    <th>{{ _('Loan') }}</th><th>{{ _('Stall') }}</th><th>{{ _('Given') }}</th>
+    <th class="num">{{ _('Total') }}</th><th class="num">{{ _('Paid') }}</th>
+    <th class="num">{{ _('Returned') }}</th><th class="num">{{ _('Owes') }}</th>
+    {% if tab != 'open' %}<th>{{ _('Status') }}</th>{% endif %}
+  </tr></thead>
+  <tbody>
+  {% for l in loans %}
+    <tr>
+      <td><a href="{{ url_for('loan_detail', lid=l['id']) }}"><strong>{{ l['ref'] }}</strong></a></td>
+      <td>{{ l['stall'] }}</td>
+      <td class="muted small">{{ l['created_at'][:16] }}</td>
+      <td class="num">{{ l['total'] | money }}</td>
+      <td class="num">{{ l['repaid'] | money }}</td>
+      <td class="num muted">{{ l['returned_amount'] | money if l['returned_amount'] else '—' }}</td>
+      <td class="num {{ 'bad' if l['balance'] > 0 }}"><b>{{ l['balance'] | money }}</b></td>
+      {% if tab != 'open' %}
+      <td>{% if l['status'] == 'paid' %}{{ _('Paid off') }}{% else %}<span class="badge void">{{ _('Cancelled') }}</span>{% endif %}</td>
+      {% endif %}
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="muted">{{ _('No open loans.') if tab == 'open' else _('No closed loans yet.') }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

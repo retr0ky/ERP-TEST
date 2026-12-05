@@ -44,6 +44,11 @@ PIN so the cashier's PIN is not also the admin's password.
   payment note. `/sales/<id>` is the printable receipt.
 - `/logs` (admin): every stock move, with who did it, how much, why, and when.
 - `/accounts` (admin): create users, change role, reset passwords, enable/disable.
+- `/loans`: internal loans (дотоод зээл) to the shop's own stalls - open / closed tabs and
+  what is still owed. `/loans/<id>` records repayments (amount, method, date) and returns, and
+  prints a hand-over slip. `/loans/stalls` lists stalls (admins add and edit them).
+- `/inventory/export.xlsx`: the products tab as an Excel file (Inventory → Export to Excel),
+  with the on-screen filters, the qty out on loan, and stock value at cost.
 
 ## How the money and stock rules work
 
@@ -63,6 +68,20 @@ PIN so the cashier's PIN is not also the admin's password.
   Vercel and Turso run on UTC. Rows written before this change keep whatever zone they had.
 - Purging a product keeps its past sale lines (`product_id` becomes NULL, the name stays).
   Purge is refused while the product is a component of a set.
+
+- **Line discounts**: any cashier can take a tögrög amount off one cart line (kept in the
+  session as `disc`, capped at the line's value). `sale_items.line_total` is stored after the
+  discount and `sale_items.discount` / `sales.discount` record it, so refunds pay back the net
+  price. `/sales?disc=1` lists only discounted sales.
+- **Internal loans**: the till's *Lend* button hands the cart to a stall instead of selling
+  it. The price per line can be lowered. Stock leaves
+  at once (logged as `loan`, same stock guard as checkout), but nothing shows in sales. Each
+  repayment lowers the balance; returns put goods back in stock (`loan return`) and lower it
+  too, but never below what the stall has already paid. When the balance reaches 0 the loan
+  becomes one ordinary sale dated that moment, its payments being the repayments, so it
+  counts in takings from then on. It can be refunded but not voided (the stall still has
+  the goods, so a void would put phantom stock back). An admin can
+  cancel a loan nobody has paid on (`loan cancelled` puts everything back).
 
 ## Environment variables
 
@@ -92,7 +111,8 @@ Vercel redeploys. The schema migrates itself on the first request after a deploy
 `schema_version` row in `meta`).
 
 ```
-python3 sync_to_turso.py      # copy the local erp.db into Turso (keeps ids, only adds missing rows)
+python3 sync_to_turso.py --dry-run   # what would be copied into Turso, changes nothing
+python3 sync_to_turso.py      # copy the local erp.db (or --source FILE) into Turso (keeps ids, only adds missing rows)
 ```
 
 Local production-style run: `gunicorn wsgi:app`.

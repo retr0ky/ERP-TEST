@@ -12,6 +12,8 @@
 <div class="pagehead">
   <h1>{{ _('Inventory') }}</h1>
   <span class="spacer"></span>
+  {% if tab == 'products' %}<a class="btn ghost no-print" id="inv-export" download
+     href="{{ url_for('inventory_export', q=q or None, cat=cat_id, low=low or None, sort=sort, sdir=sdir) }}">{{ _('Export to Excel') }}</a>{% endif %}
   {% if tab == 'sets' and is_admin %}<a class="btn no-print" href="{{ url_for('set_new') }}">{{ _('New set') }}</a>
   {% elif tab != 'categories' %}<a class="btn no-print" href="{{ url_for('product_new') }}">{{ _('Add product') }}</a>{% endif %}
 </div>
@@ -29,7 +31,7 @@
     <label class="search-field grow">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="inv-q" name="q" type="search" value="{{ q }}" placeholder="{{ _('Search name, SKU, barcode or brand') }}"
-             aria-label="{{ _('Search products') }}" autocomplete="off" spellcheck="false" autofocus>
+             aria-label="{{ _('Search products') }}" autocomplete="off" spellcheck="false" data-autofocus>
     </label>
     <select name="cat" aria-label="{{ _('Category') }}">
       <option value="">{{ _('All categories') }}</option>
@@ -266,6 +268,8 @@
   async function run() {
     const p = query();
     const qs = p.toString();
+    const exp = document.getElementById('inv-export');
+    if (exp) exp.href = {{ url_for('inventory_export') | tojson }} + '?' + qs;
     if (qs === last) return;
     const mine = ++seq;
     body.style.opacity = '.55';

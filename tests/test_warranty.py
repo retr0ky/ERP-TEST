@@ -41,7 +41,7 @@ def q1(sql, args=()):
 
 # ------------------------------------------------------------------ schema
 cols = lambda t: {r[1] for r in sqlite3.connect(str(DB)).execute(f"PRAGMA table_info({t})")}
-chk(q1("SELECT value FROM meta WHERE key='schema_version'")[0] == "10", "schema is v10")
+chk(q1("SELECT value FROM meta WHERE key='schema_version'")[0] == A.SCHEMA_VERSION, "schema version recorded")
 chk("warranty_months" in cols("products") and "warranty_months" in cols("categories"), "warranty columns added")
 chk({"sale_id", "line_key", "serial", "n_serial", "months"} <= cols("warranty_lines"), "warranty_lines table")
 chk({"key", "value"} <= cols("settings"), "settings table")

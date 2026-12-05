@@ -5,6 +5,17 @@
 {% for kind, msg in msgs %}<div class="flash {{ kind }}" role="status">{{ msg }}</div>{% endfor %}
 {% endwith %}
 {% set n_items = (cart | sum(attribute='1')) + (cart_sets | sum(attribute='1')) %}
+{% set disc = disc or {} %}
+{% macro disc_editor(kind, iid, name, d) %}
+  <details class="discbox"{% if d %} data-has="1"{% endif %}>
+    <summary class="l-disc">{% if d %}<span>{{ _('Discount') }}</span><span>−{{ d | money }}</span>{% else %}<span class="disc-add">{{ _('Discount') }}</span>{% endif %}</summary>
+    <form method="post" action="{{ url_for('pos_disc', kind=kind, iid=iid, q=q or None, cat=cat or None) }}" class="fx discform">{{ csrf_field }}
+      <input name="amount" type="text" inputmode="numeric" autocomplete="off" value="{{ d or '' }}" placeholder="0"
+             aria-label="{{ _('Discount') }}: {{ name }}">
+      <button class="btn tiny">{{ _('Save') }}</button>
+    </form>
+  </details>
+{% endmacro %}
 {% set has_cart = cart or cart_sets %}
   <div class="paper" aria-live="polite">
     <div class="paper-head">
@@ -16,7 +27,8 @@
         {% for p, qty in cart %}
           {% set sh = short.get(p['id']) %}
           <li class="line {{ 'oos' if sh }}" data-key="p{{ p['id'] }}" data-qty="{{ qty }}">
-            <div class="l-main"><span class="l-name">{{ p['name'] }}</span><span class="l-total">{{ (p['price'] * qty) | money }}</span></div>
+            {% set d = disc.get('p' ~ p['id'], 0) %}
+            <div class="l-main"><span class="l-name">{{ p['name'] }}</span><span class="l-total">{% if d %}<s>{{ (p['price'] * qty) | money }}</s>{% endif %}{{ (p['price'] * qty - d) | money }}</span></div>
             <div class="l-sub">
               <span>{{ _('{price} each', price=p['price'] | money) }}</span>
               <span class="qtybox">
@@ -26,6 +38,7 @@
                 <form method="post" action="{{ url_for('pos_remove', pid=p['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn x" aria-label="{{ _('Remove') }}: {{ p['name'] }}" title="{{ _('Remove') }}">✕</button></form>
               </span>
             </div>
+            {{ disc_editor('p', p['id'], p['name'], d) }}
             {% if sh %}<span class="oosbadge">{{ _('Out of stock: need {need}, have {stock}', need=sh['need'], stock=sh['stock']) }}</span>{% endif %}
           </li>
         {% endfor %}
@@ -35,7 +48,8 @@
             {% if short.get(c['id']) %}{% if sshort.append(short[c['id']]) %}{% endif %}{% endif %}
           {% endfor %}
           <li class="line {{ 'oos' if sshort }}" data-key="s{{ s['id'] }}" data-qty="{{ qty }}">
-            <div class="l-main"><span class="l-name">{{ s['name'] }}</span><span class="l-total">{{ (s['unit_price'] * qty) | money }}</span></div>
+            {% set d = disc.get('s' ~ s['id'], 0) %}
+            <div class="l-main"><span class="l-name">{{ s['name'] }}</span><span class="l-total">{% if d %}<s>{{ (s['unit_price'] * qty) | money }}</s>{% endif %}{{ (s['unit_price'] * qty - d) | money }}</span></div>
             <div class="l-sub">
               <span>{{ _('{price} set', price=s['unit_price'] | money) }}{% if s['price'] is none %} {{ _('(parts total)') }}{% endif %}</span>
               <span class="qtybox">
@@ -45,6 +59,7 @@
                 <form method="post" action="{{ url_for('pos_remove_set', sid=s['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn x" aria-label="{{ _('Remove') }}: {{ s['name'] }}" title="{{ _('Remove') }}">✕</button></form>
               </span>
             </div>
+            {{ disc_editor('s', s['id'], s['name'], d) }}
             {% for sh in sshort %}
               <span class="oosbadge">{{ _('{name}: need {need}, have {stock}', name=sh['name'], need=sh['need'], stock=sh['stock']) }}</span>
             {% endfor %}
@@ -88,6 +103,8 @@
       {% else %}
         <label for="pay-modal" class="btn big" tabindex="0"
                onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">{{ _('Take payment') }}</label>
+        <label for="lend-modal" class="btn ghost lend-btn" tabindex="0" title="{{ _('Give these goods to a stall on loan') }}"
+               onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">{{ _('Lend') }}</label>
       {% endif %}
       <form method="post" action="{{ url_for('pos_clear', q=q or None, cat=cat or None) }}" class="fx" data-confirm="1">
 {{ csrf_field }}
@@ -169,6 +186,7 @@
 
         <div class="sums">
           <div class="payrow"><span>{{ _('Goods') }}</span><span id="t-goods">{{ goods_total | money }}</span></div>
+          {% if disc %}<div class="payrow muted"><span>{{ _('Includes discount') }}</span><span>−{{ disc.values() | sum | money }}</span></div>{% endif %}
           <form method="post" action="{{ url_for('pos_vat') }}" class="vatform{% if vat %} on{% endif %}" id="vat-form">
 {{ csrf_field }}
             <label class="payrow vatrow">
@@ -194,6 +212,68 @@
             {{ _('Complete sale') }} <kbd aria-hidden="true">↵</kbd></button>
         </form>
       </footer>
+    </section>
+
+    {# Lend panel: the cart goes to one of the shop's own stalls on loan. Stock leaves now,
+       nothing is a sale until the stall pays it off (see /loans). #}
+    <input type="checkbox" id="lend-modal" class="modal-toggle">
+    <label for="lend-modal" class="lend-scrim" aria-hidden="true"></label>
+    <section class="lendsheet" role="dialog" aria-labelledby="lend-title">
+      <header class="ps-head">
+        <label for="lend-modal" class="ps-close" tabindex="0" title="{{ _('Back to the cart') }}" aria-label="{{ _('Back to the cart') }}"
+               onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </label>
+        <h2 id="lend-title">{{ _('Internal loan') }}</h2>
+        <span class="ps-items">{{ _('{n} item' if n_items == 1 else '{n} items', n=n_items) }}</span>
+      </header>
+      <form method="post" action="{{ url_for('pos_lend') }}" class="lendform" data-once id="lend-form">
+{{ csrf_field }}
+        <div class="ps-body">
+          {% if stalls %}
+          <label class="lend-field">{{ _('Stall') }}
+            <select name="stall_id" required>
+              <option value="">{{ _('Choose a stall') }}</option>
+              {% for st in stalls %}<option value="{{ st['id'] }}">{{ st['name'] }}</option>{% endfor %}
+            </select>
+          </label>
+          {% else %}
+          <p class="flash error">{{ _('No stalls yet.') }} {% if is_admin %}<a href="{{ url_for('stalls') }}">{{ _('Add stall') }}</a>{% endif %}</p>
+          {% endif %}
+
+          <div class="lend-head">
+            <b>{{ _('Price for the stall') }}</b>
+          </div>
+          <table class="plain lend-lines">
+            <tbody>
+            {% for p, qty in cart %}
+              <tr>
+                <td class="ll-name">{{ p['name'] }} <span class="muted">× {{ qty }}</span>
+                  <div class="ll-retail muted small" hidden>{{ p['price'] | money }}</div></td>
+                <td class="num"><input name="price_p{{ p['id'] }}" class="lend-price" type="text" inputmode="numeric"
+                       autocomplete="off" value="{{ ((p['price'] * qty - disc.get('p' ~ p['id'], 0)) / qty) | round(0, 'floor') | int }}" data-retail="{{ p['price'] | int }}" data-qty="{{ qty }}"
+                       aria-label="{{ _('Price for the stall') }}: {{ p['name'] }}"></td>
+              </tr>
+            {% endfor %}
+            {% for s, qty in cart_sets %}
+              <tr>
+                <td class="ll-name">{{ s['name'] }} <span class="muted">× {{ qty }}</span>
+                  <div class="ll-retail muted small" hidden>{{ s['unit_price'] | money }}</div></td>
+                <td class="num"><input name="price_s{{ s['id'] }}" class="lend-price" type="text" inputmode="numeric"
+                       autocomplete="off" value="{{ ((s['unit_price'] * qty - disc.get('s' ~ s['id'], 0)) / qty) | round(0, 'floor') | int }}" data-retail="{{ s['unit_price'] | int }}" data-qty="{{ qty }}"
+                       aria-label="{{ _('Price for the stall') }}: {{ s['name'] }}"></td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+          <div class="payrow lend-total"><span>{{ _('Loan total') }}</span><b id="lend-total" data-currency="{{ CURRENCY }}">{{ goods_total | money }}</b></div>
+
+          <label class="lend-field">{{ _('Note') }}<input name="note" type="text" maxlength="300" autocomplete="off" placeholder="{{ _('Note (optional)') }}"></label>
+        </div>
+        <footer class="ps-foot">
+          <button class="btn big" {% if not stalls %}disabled{% endif %}>{{ _('Give on loan') }}</button>
+        </footer>
+      </form>
     </section>
 
     <a class="mbar" href="#till">

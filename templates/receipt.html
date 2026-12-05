@@ -21,7 +21,7 @@
       <tbody>
       {% for it in items %}
         <tr class="it-row">
-          <td>{{ it['name'] }}{% if returned.get(it['id']) %}<div class="paynote">{{ _('{n} returned', n=returned[it['id']]) }}</div>{% endif %}</td>
+          <td>{{ it['name'] }}{% if it['discount'] %}<div class="paynote">{{ _('Discount') }} −{{ it['discount'] | money }}</div>{% endif %}{% if returned.get(it['id']) %}<div class="paynote">{{ _('{n} returned', n=returned[it['id']]) }}</div>{% endif %}</td>
           <td class="num it-q">{{ it['qty'] }}</td>
           <td class="num it-p">{{ it['price'] | money }}</td>
           <td class="num">{{ it['line_total'] | money }}</td>
@@ -82,10 +82,11 @@
     {% endif %}
     <a class="btn ghost" href="{{ url_for('pos') }}">{{ _('New sale') }}</a>
     <a class="btn ghost" href="{{ url_for('sales') }}">{{ _('All sales') }}</a>
+    {% if loan %}<a class="btn ghost" href="{{ url_for('loan_detail', lid=loan['id']) }}">{{ loan['ref'] }}</a>{% endif %}
     {% if can_refund %}
     <a class="btn ghost" href="{{ url_for('sale_refund', sale_id=sale['id']) }}">{{ _('Refund…') }}</a>
     {% endif %}
-    {% if is_admin and not sale['voided_at'] and not sale['refunded'] %}
+    {% if is_admin and not sale['voided_at'] and not sale['refunded'] and not loan %}
     <form method="post" action="{{ url_for('sale_void', sale_id=sale['id']) }}" data-confirm="1">
 {{ csrf_field }}
       <button class="btn danger">{{ _('Void sale') }}</button>

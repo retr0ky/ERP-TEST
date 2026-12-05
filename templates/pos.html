@@ -19,7 +19,7 @@
     <div class="finder no-print">
       <label class="search-field">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="pos-q" type="search" value="{{ q }}" autocomplete="off" spellcheck="false" autofocus
+        <input id="pos-q" type="search" value="{{ q }}" autocomplete="off" spellcheck="false" data-autofocus
                placeholder="{{ _('Search or scan a product') }}" aria-label="{{ _('Search or scan products') }}">
         <span class="hint" aria-hidden="true"><kbd>{{ _('Enter') }}</kbd> {{ _('adds') }}</span>
       </label>
@@ -106,6 +106,42 @@
 
 {% block scripts %}
 <script>
+/* Lend panel - delegated, because the cart column is swapped in place after every tap. */
+(function () {
+  function fmt(n, cur) { return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",") + cur; }
+  function lendRefresh() {
+    var total = document.getElementById("lend-total");
+    if (!total) return;
+    var sum = 0, ok = true;
+    document.querySelectorAll("#lend-form .lend-price").forEach(function (inp) {
+      var raw = inp.value.replace(/[\s,]/g, ""), retail = +inp.dataset.retail, qty = +inp.dataset.qty;
+      var v = raw === "" ? retail : Number(raw);
+      var bad = !/^\d*$/.test(raw) || v > retail;
+      inp.classList.toggle("bad", bad);
+      if (bad) ok = false;
+      var strike = inp.closest("tr").querySelector(".ll-retail");
+      if (strike) strike.hidden = bad || v >= retail;
+      sum += (bad ? retail : v) * qty;
+    });
+    total.textContent = fmt(sum, total.dataset.currency || "");
+    var btn = document.querySelector("#lend-form .ps-foot .btn");
+    if (btn && document.querySelector("#lend-form select[name=stall_id]")) btn.disabled = !ok;
+  }
+  document.addEventListener("keydown", function (e) {
+    var t = document.getElementById("lend-modal");
+    if (e.key === "Escape" && t && t.checked) { t.checked = false; }
+  });
+  document.addEventListener("change", function (e) {
+    if (e.target.id === "lend-modal" && e.target.checked) {
+      var sel = document.querySelector("#lend-form select[name=stall_id]");
+      lendRefresh();
+      if (sel) setTimeout(function () { sel.focus({ preventScroll: true }); }, 60);
+    }
+  });
+  document.addEventListener("input", function (e) {
+    if (e.target.classList && e.target.classList.contains("lend-price")) lendRefresh();
+  });
+})();
 const CSRF = {{ csrf_token | tojson }};
 const isPhone = () => matchMedia('(max-width: 860px)').matches;
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -123,13 +159,15 @@ const fill = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
 const parseMoney = (s) => { const n = parseInt(String(s || '').replace(/[^0-9\-]/g, ''), 10); return isFinite(n) ? n : 0; };
 
 /* Count a money element from its old value to the new one. */
-function countTo(el, from, to) {
+function countTo(el, from, to, dur) {
   if (!el || calm() || to === from) { if (el) el.textContent = ERP.money(to); return; }
-  const t0 = performance.now(), dur = 380;
+  const t0 = performance.now(); dur = dur || 380;
+  el._count = t0;
   el.classList.add('is-counting');
   (function step(now) {
     const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
     el.textContent = ERP.money(Math.round(from + (to - from) * e));
+    if (el._count !== t0) return;            // a newer count took over this number
     if (k < 1) requestAnimationFrame(step); else { el.textContent = ERP.money(to); el.classList.remove('is-counting'); }
   })(t0);
 }
@@ -151,14 +189,21 @@ async function erpFx(url, body, okMsg) {
   const fresh = /^<div id="cart-panel"/.test(html.trim());
   if (r.ok && fresh && old) {
     const before = {};
-    old.querySelectorAll('.line[data-key]').forEach((l) => { before[l.dataset.key] = l.dataset.qty; });
+    const lineTotal = (l) => ((l.querySelector('.l-total') || {}).textContent || '').trim();
+    old.querySelectorAll('.line[data-key]').forEach((l) => { before[l.dataset.key] = [l.dataset.qty, lineTotal(l), !!l.querySelector('.l-total s')]; });
     const oldTotal = parseMoney((old.querySelector('#cart-total') || {}).textContent);
     const hadBar = !!old.querySelector('.mbar');
     old.outerHTML = html;
     const now = document.getElementById('cart-panel');
     now.querySelectorAll('.line[data-key]').forEach((l) => {
-      if (!(l.dataset.key in before)) l.classList.add('is-new');
-      else if (before[l.dataset.key] !== l.dataset.qty) l.classList.add('is-bumped');
+      const was = before[l.dataset.key];
+      if (!was) l.classList.add('is-new');
+      else if (was[0] !== l.dataset.qty) l.classList.add('is-bumped');
+      else if (was[1] !== lineTotal(l)) {
+        // same quantity, new money: a discount was given, changed or taken off
+        l.classList.add('is-repriced');
+        if (!was[2] && l.querySelector('.l-total s')) l.classList.add('is-struck');
+      }
     });
     const tot = now.querySelector('#cart-total');
     if (tot) countTo(tot, oldTotal, parseMoney(tot.textContent));
@@ -215,7 +260,8 @@ document.addEventListener('submit', function (e) {
   // null = landing, 'sets' = the sets shelf, a number = a category (0 = no category)
   let cat = {{ ('sets' if shelf else cat) | tojson }};
   let catName = {{ cat_name | tr | tojson }};
-  let timer = null, seq = 0, hl = 0;
+  // nav: the cashier moved the selection with the arrows (typing hands the arrows back to the text)
+  let timer = null, seq = 0, hl = 0, nav = false;
   const term = () => input.value.trim();
   const key = () => term() + '|' + (cat == null ? '' : cat);
   let shown = key();
@@ -266,11 +312,30 @@ document.addEventListener('submit', function (e) {
   }
   // while searching, products come before sets so a scan adds the exact product
   function tiles() { return [...document.querySelectorAll('#grid .tile, #set-grid .tile')].filter((b) => b.offsetParent); }
+  function cards() { return [...document.querySelectorAll('#cat-cards .cat-card')].filter((b) => b.offsetParent); }
+  // what the arrows walk over: category cards on the landing, otherwise the product tiles
+  function targets() { return home.hidden ? tiles() : cards(); }
+  function clearHl() { document.querySelectorAll('#grid .hl, #set-grid .hl, #cat-cards .hl').forEach((b) => b.classList.remove('hl')); }
   function paintHl() {
-    const list = tiles(), on = !!term() && document.activeElement === input;
+    const list = targets(), on = document.activeElement === input && (nav || (!!term() && home.hidden));
     if (hl >= list.length) hl = Math.max(0, list.length - 1);
-    list.forEach((b, i) => b.classList.toggle('hl', on && i === hl));
+    clearHl();
+    if (on && list[hl]) list[hl].classList.add('hl');
     if (on && list[hl]) list[hl].scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
+  }
+  // ←/→ one step; ↑/↓ the nearest item in the row above/below, so it follows the grid as laid out
+  function move(list, i, k) {
+    if (k === 'ArrowLeft') return Math.max(0, i - 1);
+    if (k === 'ArrowRight') return Math.min(list.length - 1, i + 1);
+    const r = list[i].getBoundingClientRect(), cx = r.left + r.width / 2, down = k === 'ArrowDown';
+    let row = null, best = i, bestDx = Infinity;
+    list.forEach((b, j) => {
+      const q = b.getBoundingClientRect(), dx = Math.abs(q.left + q.width / 2 - cx);
+      if (down ? q.top <= r.top + 4 : q.top >= r.top - 4) return;
+      if (row == null || (down ? q.top < row - 4 : q.top > row + 4)) { row = q.top; best = j; bestDx = dx; }
+      else if (Math.abs(q.top - row) <= 4 && dx < bestDx) { best = j; bestDx = dx; }
+    });
+    return best;
   }
   function syncUrl() {
     const url = new URL(location.href);
@@ -296,7 +361,7 @@ document.addEventListener('submit', function (e) {
 
   async function lookup() {
     const t = term(), k = key(), mine = ++seq;
-    if (showMode()) { shown = k; syncUrl(); return; }
+    if (showMode()) { shown = k; syncUrl(); paintHl(); return; }
     if (!t && cat === 'sets') {
       shown = k; hl = 0;
       prodWrap.hidden = true;
@@ -305,6 +370,7 @@ document.addEventListener('submit', function (e) {
       empty.hidden = n > 0;
       emptyText.textContent = T.noSets;
       syncUrl();
+      paintHl();
       return;
     }
     grid.classList.add('is-loading');
@@ -335,7 +401,14 @@ document.addEventListener('submit', function (e) {
 
   async function addHighlighted() {
     clearTimeout(timer);
-    if (!term()) return;
+    if (!term()) {
+      // browsing with the arrows: Enter opens the selected category, or adds the selected tile
+      const b = nav && targets()[hl];
+      if (!b) return;
+      if (b.classList.contains('cat-card')) open(b.dataset.cat, b.dataset.name);
+      else b.closest('form').requestSubmit();
+      return;
+    }
     // A scanner types the whole code and hits Enter before the debounce fires:
     // search the final text first, never add a tile from the previous query.
     if (key() !== shown) await lookup();
@@ -349,21 +422,32 @@ document.addEventListener('submit', function (e) {
     cat = v === '' || v == null ? null : (v === 'sets' ? 'sets' : parseInt(v, 10));
     catName = name || T.products;
     input.value = '';   // a category means "show me all of these", not "these AND my last search"
+    hl = 0;
     lookup();
     if (cat == null) window.scrollTo({ top: 0, behavior: calm() ? 'auto' : 'smooth' });
   }
 
   // typing searches everything; clearing the box goes back to the shelf you were on
-  input.addEventListener('input', () => { clearTimeout(timer); showMode(); timer = setTimeout(lookup, 140); });
+  input.addEventListener('input', () => { clearTimeout(timer); nav = false; hl = 0; clearHl(); showMode(); timer = setTimeout(lookup, 140); });
   input.addEventListener('focus', paintHl);
-  input.addEventListener('blur', () => tiles().forEach((b) => b.classList.remove('hl')));
+  input.addEventListener('blur', clearHl);
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); addHighlighted(); }
-    else if (e.key === 'Escape') { if (input.value) { input.value = ''; lookup(); } else if (cat != null) open(''); }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      const n = tiles().length; if (!n) return;
+    const k = e.key;
+    if (k === 'Enter') { e.preventDefault(); addHighlighted(); }
+    else if (k === 'Escape') {
+      nav = false;
+      if (input.value) { input.value = ''; lookup(); } else if (cat != null) open(''); else paintHl();
+    }
+    // Backspace on an empty box steps back out to the category cards
+    else if (k === 'Backspace' && !input.value && cat != null && !e.repeat) { e.preventDefault(); nav = false; open(''); }
+    // ←/→ only move the selection once the arrows are in use (or the box is empty);
+    // while typing they keep moving the text cursor
+    else if (k === 'ArrowDown' || k === 'ArrowUp' || ((k === 'ArrowLeft' || k === 'ArrowRight') && (nav || !input.value))) {
+      const list = targets(); if (!list.length) return;
       e.preventDefault();
-      hl = (hl + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+      if (!nav && !term()) hl = 0;          // first press just shows where you are
+      else hl = move(list, Math.min(hl, list.length - 1), k);
+      nav = true;
       paintHl();
     }
   });
@@ -384,7 +468,16 @@ document.addEventListener('submit', function (e) {
     if (document.documentElement.classList.contains('menu-open')) return;
     const pay = document.getElementById('pay-modal');
     if (pay && pay.checked) return;
+    const lendOpen = document.getElementById('lend-modal');
+    if (lendOpen && lendOpen.checked) return;
     if (e.key === '/' ) { e.preventDefault(); input.focus(); input.select(); return; }
+    // ↑/↓ anywhere on the page pick up the keyboard selection in the catalogue
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !(t && t.closest('#cart-panel, details, [role=dialog]'))) {
+      e.preventDefault();
+      input.focus({ preventScroll: true });
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, bubbles: true }));
+      return;
+    }
     if (e.key.length !== 1) return;
     e.preventDefault();
     input.focus();
@@ -484,7 +577,11 @@ function initPay() {
     dueBox.dataset.state = state;
     dueBox.classList.toggle('live', typed !== null);
     document.getElementById('ps-due-label').textContent = state === 'change' ? T.changeGive : state === 'done' ? T.paidFull : T.toPay;
-    document.getElementById('ps-due-amt').textContent = fmt(state === 'change' ? change : left);
+    // a payment added or removed: the big number ticks to its new value; while typing it just follows
+    const amt = document.getElementById('ps-due-amt'), to = state === 'change' ? change : left;
+    if (typed === null && amt.dataset.v != null && +amt.dataset.v !== to && amt.dataset.state === state) countTo(amt, +amt.dataset.v, to, 200);
+    else { amt._count = 0; amt.textContent = fmt(to); }
+    amt.dataset.v = to; amt.dataset.state = state;
     document.getElementById('ps-due-sub').innerHTML = txt(T.total) + ' <b id="t-total">' + fmt(t.total) + '</b>' +
       (t.paid > 0 ? ' · ' + txt(T.paid) + ' <b>' + fmt(t.paid) + '</b>' : '');
   }

@@ -51,6 +51,7 @@
     ('pos', _('Sell'), ep.startswith('pos'), 'M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20 8H6.2M9 20.5h.01M17 20.5h.01'),
     ('inventory', _('Inventory'), ep in ('inventory', 'inventory_deleted', 'set_new', 'set_edit') or ep.startswith('product_') or ep.startswith('category_'), 'M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8'),
     ('sales', _('Sales'), ep in ('sales', 'receipt', 'sale_refund'), 'M6 2h12v20l-3-2-3 2-3-2-3 2zM9 7h6M9 11h6M9 15h4'),
+    ('loans', _('Loans'), ep.startswith('loan') or ep.startswith('stall'), 'M9 3h6v3H9zM7 4.5H5V21h14V4.5h-2M8.5 11h7M8.5 15h4.5'),
   ] %}
   {% set admin_items = [
     ('logs', _('Stock log'), ep == 'logs', 'M4 6h16M4 12h16M4 18h10'),
@@ -192,6 +193,25 @@
       b.classList.remove("warn");
     }, 4000);
   }, true);
+
+  /* Search boxes marked data-autofocus get the cursor on computers (scanner and keyboard
+     go straight in), but not on touch screens, where focus would pop the keyboard up. */
+  document.addEventListener("DOMContentLoaded", function () {
+    if (matchMedia("(pointer: coarse)").matches) return;
+    var el = document.querySelector("[data-autofocus]");
+    if (el && !document.activeElement.matches("input, textarea, select")) el.focus({ preventScroll: true });
+  });
+
+  /* Money forms send once: <form data-once>. A double click must not record twice. */
+  document.addEventListener("submit", function (e) {
+    var f = e.target;
+    if (e.defaultPrevented || !f.hasAttribute || !f.hasAttribute("data-once")) return;
+    if (f.dataset.sent) { e.preventDefault(); return; }
+    f.dataset.sent = "1";
+    setTimeout(function () {
+      f.querySelectorAll("button:not([type=button])").forEach(function (b) { b.disabled = true; });
+    }, 0);
+  });
   </script>
   <script>
   /* Phones: data tables become a list of cards. Each cell gets its column name as a
@@ -223,6 +243,18 @@
       requestAnimationFrame(function () { pending = false; all(); });
     }).observe(document.querySelector("main") || document.body, { childList: true, subtree: true });
   })();
+  </script>
+  <script>
+  /* A browser may still restore this page from its back/forward cache: that copy can show a cart
+     that was already sold, so fetch the page as it is now instead. */
+  window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
+  </script>
+  <script>
+  /* A PAID / VOID / REFUNDED stamp lands the first time this browser sees it, then just sits there. */
+  document.querySelectorAll(".void-stamp").forEach(function (el) {
+    var k = "stamp:" + location.pathname + ":" + el.textContent.trim();
+    try { if (!localStorage.getItem(k)) { localStorage.setItem(k, "1"); el.classList.add("land"); } } catch (e) {}
+  });
   </script>
   {% block scripts %}{% endblock %}
 </body>

@@ -509,7 +509,19 @@ td.nowrap, .nowrap { white-space: nowrap; }
 }
 .tile:hover { border-color: var(--rule-strong); box-shadow: var(--shadow-lift); }
 .tile:active { transform: scale(.975); }
-.tile.hl { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink), var(--shadow-lift); }
+/* keyboard selection on the Sell page: arrows move it, Enter adds (or opens a category) */
+.tile.hl, .cat-card.hl {
+  border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink), var(--shadow-lift);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+.tile.hl::before, .cat-card.hl::after {
+  content: "\21B5"; position: absolute; top: .45rem; right: .45rem; z-index: 1;
+  display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 4px;
+  background: var(--ink); color: var(--surface); font-size: .75rem; font-weight: 700; line-height: 1;
+  pointer-events: none;
+}
+.tile.hl .t-name { padding-right: 1.5rem; }
+@media (hover: none) { .tile.hl::before, .cat-card.hl::after { display: none; } .tile.hl .t-name { padding-right: 0; } }
 .t-name { font-weight: 600; font-size: var(--t-sm); line-height: 1.3;
           display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .t-meta { color: var(--ink-2); font-size: var(--t-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -593,6 +605,13 @@ form.busy .tile { cursor: progress; }
 .paybar .btn.big { flex: 1; font-size: var(--t-md); }
 .paybar form { display: flex; margin: 0; }
 .paybar .btn.ghost { min-height: 52px; }
+/* phones: Take payment on its own row, Lend + Clear share the row under it (three never fit in 390px) */
+@media (max-width: 560px) {
+  .paybar { flex-wrap: wrap; }
+  .paybar .btn.big { flex: 1 1 100%; }
+  .paybar .lend-btn, .paybar form { flex: 1 1 0; }
+  .paybar form .btn { width: 100%; }
+}
 
 .till-section { margin-top: 2rem; }
 .till-section h2 { font-size: var(--t-sm); margin: 0 0 .625rem; color: var(--ink-2); font-weight: 600; }
@@ -610,6 +629,17 @@ form.busy .tile { cursor: progress; }
 .line.is-new { animation: print-in .42s var(--ease-out) both; }
 .line.is-bumped .qn, .line.is-bumped .l-total { animation: bump .38s var(--spring); }
 .grand.is-counting { color: var(--paper-ink); }
+/* a discount given or changed: the new total pops, the old price is struck through left to right */
+.line.is-repriced .l-total { animation: bump .2s var(--ease-out); }
+.l-total s { text-decoration: none; background: linear-gradient(currentColor, currentColor) 0 55% / 100% 1px no-repeat; }
+.line.is-struck .l-total s { animation: strike .2s var(--ease-out) both; }
+@keyframes strike { from { background-size: 0 1px; } }
+
+/* things that open in place: the discount box, "goods coming back", a stall's edit row */
+.discbox[open] > .discform, .ls-ret[open] > form, .stall-edit-row:not([hidden]) .stall-edit-cell {
+  animation: open-in .18s var(--ease-out) both;
+}
+@keyframes open-in { from { opacity: 0; transform: translateY(-4px); } }
 
 /* mobile cart bar */
 .mbar { display: none; }
@@ -628,12 +658,12 @@ form.busy .tile { cursor: progress; }
 /* ---------- payment panel ----------
    Slides over the till column; the catalogue stays in view, dimmed. */
 .modal-toggle { position: fixed; opacity: 0; pointer-events: none; width: 0; height: 0; }
-.pay-scrim {
+.pay-scrim, .lend-scrim {
   position: fixed; top: var(--bar-h); left: 0; bottom: 0; right: var(--till-w, 420px); z-index: 90;
   background: var(--scrim); opacity: 0; visibility: hidden; cursor: pointer;
   transition: opacity .22s var(--ease), visibility 0s linear .22s;
 }
-.paysheet {
+.paysheet, .lendsheet {
   position: fixed; top: var(--bar-h); right: 0; bottom: 0; width: var(--till-w, 420px); z-index: 100;
   display: flex; flex-direction: column; background: var(--surface); color: var(--ink);
   border-left: 1px solid var(--rule); box-shadow: var(--shadow-lift);
@@ -641,6 +671,8 @@ form.busy .tile { cursor: progress; }
   transition: transform .34s var(--ease-out), visibility 0s linear .34s;
 }
 .modal-toggle:checked ~ .pay-scrim { opacity: 1; visibility: visible; transition: opacity .22s var(--ease), visibility 0s; }
+#lend-modal:checked ~ .lend-scrim { opacity: 1; visibility: visible; transition: opacity .22s var(--ease), visibility 0s; }
+#lend-modal:checked ~ .lendsheet { transform: none; visibility: visible; transition: transform .34s var(--ease-out), visibility 0s; }
 .modal-toggle:checked ~ .paysheet { transform: none; visibility: visible; transition: transform .34s var(--ease-out), visibility 0s; }
 .ps-head { display: flex; align-items: center; gap: .5rem; padding: .75rem 1rem; border-bottom: 1px solid var(--rule); }
 .ps-head h2 { margin: 0; font-size: var(--t-md); }
@@ -648,7 +680,10 @@ form.busy .tile { cursor: progress; }
 .ps-close { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-ctl);
             color: var(--ink-2); cursor: pointer; transition: background .15s, color .15s; }
 .ps-close:hover, .ps-close:focus-visible { background: var(--surface-2); color: var(--ink); }
+/* grid-auto-rows: max-content - when the sheet is short (a phone keyboard is up) the body
+   must scroll; auto rows would instead squash the overflow:hidden totals box and clip VAT. */
 .ps-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 1rem; display: grid; gap: .875rem; align-content: start;
+           grid-auto-rows: max-content;
            scrollbar-width: thin; scrollbar-color: var(--rule-strong) transparent; }
 
 /* the big number: what is left, or the change to hand back */
@@ -736,7 +771,7 @@ form.vatform { margin: 0; }
 .custform { display: grid; gap: .625rem; margin: 0; }
 .custrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .5rem; }
 .custrow input { min-height: 42px; width: 100%; min-width: 0; }
-.paysheet, .ps-body, .ps-foot, .custform { min-width: 0; }
+.paysheet, .lendsheet, .lendform, .ps-body, .ps-foot, .custform { min-width: 0; }
 .ps-complete { width: 100%; min-height: 56px; font-size: var(--t-md); }
 .ps-complete kbd { font: inherit; font-family: var(--mono); font-size: var(--t-sm); opacity: .6; margin-left: .375rem; }
 #pay-error { margin: 0; }
@@ -834,8 +869,9 @@ html.paying .finder { z-index: 1; }
   /* in the flow under the header, so it never sits on top of a number */
   display: table; margin: .25rem auto 1rem; padding: .125rem .75rem; border: 3px solid #B3261E; color: #B3261E;
   font-family: var(--font); font-weight: 800; font-size: var(--t-lg); letter-spacing: .08em; transform: rotate(-4deg);
-  opacity: .85; pointer-events: none; animation: stamp .45s var(--spring) both;
+  opacity: .85; pointer-events: none;
 }
+.void-stamp.land { animation: stamp .45s var(--spring) both; }
 .r-thanks { text-align: center; margin-top: 1.25rem; color: var(--paper-ink-2); font-size: var(--t-xs); }
 
 /* set form */
@@ -928,8 +964,9 @@ html.paying .finder { z-index: 1; }
   .mbar .m-go { display: inline-flex; align-items: center; min-height: 42px; padding: 0 1rem; border-radius: 8px;
                 background: var(--accent); color: var(--on-accent); font-weight: 650; font-size: var(--t-sm); }
   .pay-scrim { display: none; }
-  .paysheet { top: 0; width: 100%; border-left: 0; z-index: 120; transform: translateY(100%); }
+  .paysheet, .lendsheet { top: 0; width: 100%; border-left: 0; z-index: 120; transform: translateY(100%); }
   .modal-toggle:checked ~ .paysheet { transform: none; }
+  #lend-modal:checked ~ .lendsheet { transform: none; }
   .custrow { grid-template-columns: 1fr; }
   .receipt-wrap { grid-template-columns: 1fr; }
   .receipt-side { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
@@ -1163,3 +1200,124 @@ main.wc-main { max-width: none; padding: 1.25rem 1.5rem 4rem; }
   .wc-lang { width: 100%; }
 }
 
+
+/* ---- lend panel (internal loan to a stall) */
+.lendform { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.lend-btn { min-height: 52px; }
+.lend-field { display: grid; gap: .25rem; font-size: var(--t-sm); color: var(--ink-2); font-weight: 600; }
+.lend-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.lend-lines { width: 100%; }
+.lend-lines td { padding: .375rem 0; vertical-align: middle; border-bottom: 1px solid var(--rule); }
+.lend-lines .ll-name { padding-right: .5rem; }
+.lend-lines .ll-retail { text-decoration: line-through; }
+.lend-lines input { width: 8.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+.lend-lines input.bad { border-color: var(--bad, #c0392b); }
+.lend-total b { font-size: var(--t-md); font-variant-numeric: tabular-nums; }
+
+/* ---- loans */
+.loan-outstanding { margin: 0 0 1rem; color: var(--ink-2); }
+.loan-outstanding b { color: var(--ink); font-size: var(--t-lg, 1.5rem); font-variant-numeric: tabular-nums; margin-left: .5rem; }
+
+/* ---- loan page: the loan as a slip of till paper, actions beside it */
+.loan-slip .ls-stall { font-family: var(--mono); font-weight: 600; margin-top: .25rem; }
+.loan-slip .ls-hist td { vertical-align: top; }
+.loan-slip .ls-day { width: 3.25rem; color: var(--paper-ink-2); }
+.loan-slip .hist-row.return td:last-child { color: var(--paper-ink-2); }
+.void-stamp.ok { border-color: var(--ok); color: var(--ok); }
+.sign { display: none; }
+/* .receipt-side form is display:block and the side turns into 2 columns on phones -
+   the payment form and the returns box always take the full width and keep their grid */
+.receipt-side .ls-pay { display: grid; gap: .5rem; margin: 0 0 .5rem; grid-column: 1 / -1; }
+.receipt-side .ls-ret { grid-column: 1 / -1; }
+.receipt-side .ls-ret form { display: grid; }
+.ls-pay h2 { margin: 0 0 .125rem; font-size: var(--t-sm); }
+.ls-amount, .ls-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; }
+.ls-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.ls-amount input { font-size: var(--t-md); font-variant-numeric: tabular-nums; text-align: right; }
+.ls-pay input, .ls-pay select { width: 100%; min-width: 0; }
+.ls-ret { border: 1px solid var(--rule); border-radius: var(--r-ctl); background: var(--surface); margin-bottom: .5rem; }
+.ls-ret summary { padding: .625rem .875rem; cursor: pointer; font-weight: 600; font-size: var(--t-sm); }
+.ls-ret form { display: grid; gap: .375rem; padding: 0 .875rem .875rem; }
+.ls-retrow { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem auto; gap: .5rem; align-items: center; font-size: var(--t-sm); }
+.ls-retrow input { text-align: right; min-width: 0; }
+@media print {
+  .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin-top: 8mm; font-size: 11px; }
+  .sign div { display: grid; gap: 8mm; }
+  .sign i { border-bottom: 1px solid #000; }
+}
+
+/* ---- discounts */
+.chip-toggle { display: inline-flex; align-items: center; min-height: 40px; padding: 0 .875rem; border: 1px solid var(--rule);
+               border-radius: 999px; color: var(--ink-2); text-decoration: none; font-size: var(--t-sm); white-space: nowrap; }
+.chip-toggle.on { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.badge.disc-badge { font-variant-numeric: tabular-nums; }
+.l-disc { display: flex; justify-content: space-between; font-size: var(--t-xs); color: var(--paper-ink-2); margin-top: .125rem; }
+.l-total s { color: var(--paper-ink-2); font-weight: 400; margin-right: .375rem; }
+.discbox > summary { list-style: none; cursor: pointer; }
+.discbox > summary::-webkit-details-marker { display: none; }
+.discform { display: flex; gap: .375rem; margin-top: .375rem; width: 100%; }
+.discform input { flex: 1; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.discbox { display: block; margin-top: .125rem; }
+.l-disc .disc-add { color: var(--paper-ink-2); text-decoration: underline dotted; text-underline-offset: 3px; }
+.discbox[data-has] > summary { color: var(--paper-ink); }
+
+/* stalls: edit form opens in its own row under the stall */
+.stall-edit-row > td { background: var(--surface-2, #f6f7f8); }
+.stall-edit-cell { display: flex; gap: .75rem; align-items: end; }
+.stall-form { flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: .75rem; align-items: end; }
+.stall-del { margin: 0; }
+.stall-form label { display: grid; gap: .25rem; font-size: var(--t-sm); color: var(--ink-2); }
+.stall-form label.check { display: flex; align-items: center; gap: .375rem; min-height: 40px; }
+@media (max-width: 720px) { .stall-edit-cell { flex-direction: column; align-items: stretch; }
+                             .stall-form { grid-template-columns: 1fr; } .stall-del .btn { width: 100%; } }
+
+/* ---- sales: which days ---- */
+.period-bar { display: flex; align-items: center; gap: .5rem; margin: -.25rem 0 .75rem; }
+.period-chips { display: flex; gap: .375rem; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+.period-chips::-webkit-scrollbar { display: none; }
+.period-chips .chip-toggle { flex: none; min-height: 36px; padding: 0 .75rem; background: var(--surface); color: var(--ink); font: inherit; font-size: var(--t-sm); cursor: pointer; }
+.period-chips .chip-toggle.on { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.cal-btn { gap: .375rem; }
+.cal-btn svg, #sales-xlsx svg { width: 16px; height: 16px; flex: none; }
+#sales-xlsx { flex: none; gap: .375rem; }
+.cal {
+  width: min(100%, 400px); margin: 0 0 .75rem; padding: .75rem; background: var(--surface);
+  border: 1px solid var(--rule-strong); border-radius: var(--r-panel); box-shadow: var(--shadow-lift);
+  animation: open-in .18s var(--ease-out) both;
+}
+.cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: .5rem; }
+.cal-head b { font-size: var(--t-md); }
+.cal-head .btn { min-width: 36px; font-size: 1.1rem; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.cal-wd { text-align: center; font-size: var(--t-xs); color: var(--ink-2); padding-bottom: .25rem; }
+.cal-day {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  min-height: 46px; padding: 2px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; font: inherit; color: var(--ink);
+  /* busier days are warmer: the colour says where the money came in */
+  background: color-mix(in srgb, var(--accent) calc(var(--heat, 0) * 100%), var(--surface-2, var(--surface)));
+  transition: border-color .12s, transform .12s var(--ease);
+}
+.cal-day:hover:not(:disabled) { border-color: var(--rule-strong); }
+.cal-day:active:not(:disabled) { transform: scale(.94); }
+.cal-day:disabled { opacity: .35; cursor: default; }
+.cal-day .cd-n { font-weight: 600; font-size: var(--t-sm); line-height: 1; }
+.cal-day .cd-t { font-size: .65rem; color: var(--ink-2); line-height: 1; min-height: .65rem; font-variant-numeric: tabular-nums; }
+.cal-day.is-today { border-color: var(--ink-2); }
+.cal-day.in-range { box-shadow: inset 0 0 0 2px var(--ink); }
+.cal-day.is-end { background: var(--ink); color: var(--surface); }
+.cal-day.is-end .cd-t { color: inherit; opacity: .8; }
+.cal-hint { margin: .5rem 0 0; }
+.period-sum {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .375rem 1.25rem; margin-bottom: .75rem;
+  padding: .75rem 1rem; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r-panel);
+}
+.pd-main { display: flex; align-items: baseline; gap: .625rem; }
+.pd-label { font-weight: 600; white-space: nowrap; }
+#pd-total { font-size: var(--t-lg); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.pd-methods { display: flex; flex-wrap: wrap; gap: .25rem 1rem; font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) {
+  .period-bar { flex-wrap: wrap; }
+  .period-chips { flex-basis: 100%; }
+  #sales-xlsx { margin-left: auto; }
+  .cal { width: 100%; }
+}

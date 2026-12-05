@@ -14,8 +14,9 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
+from datetime import datetime
 
-from flask import Flask, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
 from flask import flash as flask_flash
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -185,6 +186,10 @@ def security_headers(resp):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     resp.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    if resp.mimetype == "text/html":
+        # Back/Forward (mouse 4/5) must show the till as it is now, never a saved copy of a
+        # finished sale - and after logout, Back must not show the shop's data.
+        resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
@@ -379,7 +384,7 @@ HELD_SCHEMA = 1        # bump when the held-cart blob layout changes; resume ref
 ADMIN_ONLY = {"product_edit", "product_delete", "product_purge", "product_restore",
               "category_edit", "category_delete", "set_new", "set_edit", "set_delete",
               "sale_void", "sale_refund", "accounts", "account_new", "account_update", "account_toggle",
-              "account_delete", "logs", "shop_settings"}
+              "account_delete", "logs", "shop_settings", "stall_new", "stall_update", "stall_delete", "loan_cancel", "sales_export"}
 
 @app.before_request
 def csrf_gate():
@@ -387,6 +392,8 @@ def csrf_gate():
     session token must come back on every mutating request (form field or header)."""
     if "csrf" not in session:
         session["csrf"] = secrets.token_hex(16)
+    if "once" not in session:
+        session["once"] = secrets.token_hex(12)     # see once_statement()
     # The token check comes first and applies to admin routes too - an admin
     # session must never be able to delete or void on a forged request.
     if request.method not in ("GET", "HEAD", "OPTIONS"):
@@ -433,8 +440,9 @@ def admin_gate():
     if wants_json():
         # API / fetch callers must get JSON - a PIN form in an AJAX response is a parse error.
         return jsonify(ok=False, error=msg, code="ADMIN_REQUIRED"), 401
+    back = request.full_path.rstrip("?")          # keep ?from=...&to=... and friends
     return render_template("admin_pin.html", form=dict(request.form), pin_error=sent and msg,
-                           back=request.path, admin_window=ADMIN_WINDOW), 401
+                           back=back, admin_window=ADMIN_WINDOW), 401
 
 
 def actor():
@@ -571,7 +579,7 @@ def logs():
     """Admin-only audit trail: every stock move - who did it, what changed, why."""
     q = (request.args.get("q") or "").strip()
     sql = ("SELECT l.id, l.created_at, l.actor, l.reason, l.old_qty, l.new_qty, l.delta,"
-           " COALESCE(p.name, '(deleted product)') AS name, l.sale_id"
+           " COALESCE(p.name, '(deleted product)') AS name, l.sale_id, l.loan_id"
            " FROM inventory_logs l LEFT JOIN products p ON p.id = l.product_id")
     args: list = []
     if q:
@@ -611,7 +619,7 @@ app.jinja_env.globals["asset_v"] = asset_v
 
 # Bump this whenever SCHEMA/migrations below change - it is what lets a hosted
 # database skip the whole migration crawl on boot (6.7s of round trips -> 2).
-SCHEMA_VERSION = "10"
+SCHEMA_VERSION = "13"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -778,6 +786,77 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS idx_users_username ON users (username);
 CREATE INDEX IF NOT EXISTS idx_inv_logs_product ON inventory_logs(product_id);
 CREATE INDEX IF NOT EXISTS idx_inv_logs_created ON inventory_logs(created_at);
+/* Internal loans: goods handed to the shop's own stalls on credit. Stock leaves at
+   handover, but nothing is a sale until the stall has paid in full - then the loan
+   turns into one ordinary sale dated on the payoff day (loans.sale_id). */
+CREATE TABLE IF NOT EXISTS stalls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    contact TEXT,
+    note TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS loans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ref TEXT NOT NULL UNIQUE,
+    stall_id INTEGER NOT NULL REFERENCES stalls(id),
+    total INTEGER NOT NULL,
+    repaid INTEGER NOT NULL DEFAULT 0,
+    returned_amount INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','paid','cancelled')),
+    due_date TEXT,
+    note TEXT,
+    sale_id INTEGER REFERENCES sales(id) ON DELETE SET NULL,
+    actor TEXT,
+    created_at TEXT NOT NULL,
+    closed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS loan_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    set_id INTEGER REFERENCES sets(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    retail INTEGER NOT NULL,
+    price INTEGER NOT NULL,
+    qty INTEGER NOT NULL,
+    returned_qty INTEGER NOT NULL DEFAULT 0,
+    line_total INTEGER NOT NULL,
+    n_name TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS loan_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    method TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    paid_on TEXT NOT NULL,
+    note TEXT,
+    actor TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS loan_returns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    loan_item_id INTEGER NOT NULL REFERENCES loan_items(id) ON DELETE CASCADE,
+    qty INTEGER NOT NULL,
+    amount INTEGER NOT NULL,
+    actor TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_loans_stall ON loans(stall_id);
+CREATE INDEX IF NOT EXISTS idx_loans_status ON loans(status, id);
+CREATE INDEX IF NOT EXISTS idx_loan_items_loan ON loan_items(loan_id);
+CREATE INDEX IF NOT EXISTS idx_loan_payments_loan ON loan_payments(loan_id);
+CREATE INDEX IF NOT EXISTS idx_loan_returns_loan ON loan_returns(loan_id);
+/* One row per recorded sale or loan, keyed by the till session's one-time token. The
+   same request arriving twice (a retry, two tabs) hits the primary key and records nothing. */
+CREATE TABLE IF NOT EXISTS submit_tokens (
+    token TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    ref_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 PRODUCT_COLUMNS = [
@@ -805,6 +884,7 @@ PAYMENT_COLUMNS = [
 ]
 SALE_COLUMNS = [
     ("vat_amount", "INTEGER NOT NULL DEFAULT 0"),
+    ("discount", "INTEGER NOT NULL DEFAULT 0"),      # sum of the line discounts
     ("customer_phone", "TEXT"),
     ("customer_note", "TEXT"),
     ("paid", "INTEGER NOT NULL DEFAULT 0"),
@@ -817,6 +897,7 @@ SALE_COLUMNS = [
 SALE_ITEM_COLUMNS = [
     ("set_id", "INTEGER REFERENCES sets(id) ON DELETE SET NULL"),
     ("n_name", "TEXT NOT NULL DEFAULT ''"),
+    ("discount", "INTEGER NOT NULL DEFAULT 0"),   # money off this line; line_total is after it
 ]
 PAYMENT_SEED = [
     ("cash", "Cash", 0, "ABSORBED", 1, 10, 0),
@@ -1189,12 +1270,14 @@ def init_db(conn=None):
     add_columns(conn, "categories", CATEGORY_COLUMNS)
     add_columns(conn, "payments", PAYMENT_COLUMNS)
     add_columns(conn, "sale_items", SALE_ITEM_COLUMNS)
+    add_columns(conn, "inventory_logs", [("loan_id", "INTEGER")])
 
     # These need columns that ALTER TABLE added, so they come after add_columns.
     conn.executescript("""
         CREATE INDEX IF NOT EXISTS idx_products_active_name ON products(active, name);
         CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
         CREATE INDEX IF NOT EXISTS idx_sets_active ON sets(active, name);
+        CREATE INDEX IF NOT EXISTS idx_inv_logs_loan ON inventory_logs(loan_id);
     """)
 
     cols = {r[1] for r in conn.execute("PRAGMA table_info(sales)").fetchall()}
@@ -1403,6 +1486,64 @@ def inventory():
     return render_template("inventory.html", tab="products", products=rows, q=q,
                            cat_id=cat_id, low=low, low_count=low_count,
                            categories=categories, sort=sort, sdir=sdir)
+
+
+def on_loan_qty(conn):
+    """{product_id: qty} still out with stalls on open loans - sets broken into parts."""
+    out = {}
+    for r in conn.execute("""SELECT i.product_id, i.set_id, i.qty - i.returned_qty AS n FROM loan_items i
+                             JOIN loans l ON l.id = i.loan_id
+                             WHERE l.status = 'open' AND i.qty > i.returned_qty""").fetchall():
+        if r["product_id"] is not None:
+            out[r["product_id"]] = out.get(r["product_id"], 0) + r["n"]
+        elif r["set_id"] is not None:
+            for c in conn.execute("SELECT product_id, qty FROM set_products WHERE set_id = ?",
+                                  (r["set_id"],)).fetchall():
+                out[c["product_id"]] = out.get(c["product_id"], 0) + r["n"] * c["qty"]
+    return out
+
+
+EXPORT_COLUMNS = ["SKU", "Barcode", "Name", "Category", "Supplier", "Cost", "Price", "Qty", "On loan",
+                  "Stock value"]
+
+
+@app.route("/inventory/export.xlsx")
+def inventory_export():
+    """The products tab as an Excel file, with the same filters and order as on screen."""
+    from io import BytesIO
+    from flask import send_file
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+    sort, sdir = sort_args()
+    rows, _ = product_rows(request.args.get("q", "").strip(), to_int(request.args.get("cat")),
+                           request.args.get("low", ""), sort, sdir)
+    lent = on_loan_qty(db())
+    wb = Workbook()
+    ws = wb.active
+    ws.title = tr("Inventory")[:31]
+    ws.append([tr(h) for h in EXPORT_COLUMNS])
+    for p in rows:
+        ws.append([p["sku"] or None, p.get("barcode") or None, p["name"], p.get("category"), p.get("supplier"),
+                   whole(p["cost"]), whole(p["price"]), p["qty"], lent.get(p["id"], 0),
+                   whole(p["cost"]) * max(p["qty"], 0)])
+    for row in ws.iter_rows(min_row=2):
+        for cell in row:             # staff-typed text starting with = + - @ must not run as a formula
+            if isinstance(cell.value, str) and cell.value[:1] in ("=", "+", "-", "@"):
+                cell.data_type = "s"
+    for cell in ws[1]:
+        cell.font = Font(bold=True)
+    ws.freeze_panes = "A2"
+    for col in ("F", "G", "J"):
+        for cell in ws[col][1:]:
+            cell.number_format = "#,##0"
+    for i, width in enumerate((14, 16, 36, 18, 18, 12, 12, 8, 10, 14), start=1):
+        ws.column_dimensions[get_column_letter(i)].width = width
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name=f"inventory-{now_local()[:10]}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/inventory/search")
@@ -1853,12 +1994,13 @@ def cart_context():
     d = db()
     entries, goods_total = cart_entries()
     cart_sets, set_total = set_entries()
-    goods_total = whole(goods_total + set_total)
+    disc = cart_discounts(entries, cart_sets)
+    goods_total = whole(goods_total + set_total) - disc_total(disc)
     pays = payment_lines()
     total, paid, vat = pay_totals(d, pays, goods_total)
     held = d.execute("SELECT * FROM held_carts ORDER BY id DESC").fetchall()
     _, cart_errors, _, shortages = cart_requirements(entries, cart_sets)
-    return dict(cart=entries, cart_sets=cart_sets, total=total, goods_total=goods_total,
+    return dict(cart=entries, cart_sets=cart_sets, total=total, goods_total=goods_total, disc=disc,
                 vat=vat, short={s["id"]: s for s in shortages}, cart_errors=cart_errors,
                 pays=pays, paid=paid, balance=max(total - paid, 0), change=max(paid - total, 0),
                 held=held, customer=customer_data(), surcharge=surcharge_total(pays),
@@ -1868,7 +2010,7 @@ def cart_context():
                 open_pay=(request.values.get("open") or "").strip() == "1",
                 pay_methods=payment_rows(active_only=True),
                 NOTE_KEYS=[r["key"] for r in payment_rows(active_only=True) if r["requires_note"]],
-                pm_map=payment_map())
+                pm_map=payment_map(), stalls=lend_stalls())
 
 
 def cart_partial():
@@ -1889,6 +2031,7 @@ def pos_redirect(include_open=False):
         args["browse"] = "1"
     if include_open:
         args["open"] = "1"
+    prune_discounts()
     if is_fx():
         return cart_partial()
     return redirect(url_for("pos", **args))
@@ -2035,7 +2178,77 @@ def cart_goods_total(product_entries=None, cart_sets=None):
         cart_sets, set_total = set_entries()
     else:
         set_total = whole(sum(s["unit_price"] * q for s, q in cart_sets))
-    return whole(prod_total + set_total)
+    return whole(prod_total + set_total) - disc_total(cart_discounts(product_entries, cart_sets))
+
+
+# ---- per-line discounts: session["disc"] = {"p<pid>" | "s<sid>": tögrög off that line}
+def disc_entry(value):
+    """(amount, qty it was given for) from a session/held-cart value: [amount, qty], or a
+    bare amount from before quantities were stored (qty None = never scaled)."""
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return to_int(value[0]), to_int(value[1])
+    return to_int(value), None
+
+
+def cart_discounts(entries, cart_sets):
+    """{line key: discount} for the lines in the cart. A discount given for 3 items shrinks in
+    step when items are put back (20,000 off 3 -> 6,667 off 1), never grows past what was
+    typed when more are added, and never exceeds the line's value."""
+    raw = session.get("disc") or {}
+    out = {}
+    for key, q, gross in ([(f"p{p['id']}", q, whole(p["price"]) * q) for p, q in entries]
+                          + [(f"s{s['id']}", q, whole(s["unit_price"]) * q) for s, q in cart_sets]):
+        amount, given_for = disc_entry(raw.get(key))
+        if not amount or amount <= 0:
+            continue
+        if given_for and q < given_for:
+            amount = int(amount * q / given_for + 0.5)
+        if amount > 0:
+            out[key] = min(amount, gross)
+    return out
+
+
+def disc_total(disc):
+    return sum(disc.values())
+
+
+def prune_discounts():
+    """Drop discounts whose line has left the cart (removed, decremented to 0, cleared)."""
+    disc = session.get("disc") or {}
+    if not disc:
+        return
+    have = {f"p{k}" for k in (session.get("cart") or {})} | {f"s{k}" for k in (session.get("sets") or {})}
+    kept = {k: v for k, v in disc.items() if k in have}
+    if kept != disc:
+        session["disc"] = kept
+
+
+@app.route("/pos/disc/<kind>/<int:iid>", methods=["POST"])
+def pos_disc(kind, iid):
+    """Money off one cart line (any cashier). 0 or empty clears it."""
+    if kind not in ("p", "s"):
+        abort(404)
+    entries, _ = cart_entries()
+    cart_sets, _ = set_entries()
+    lines = ({p["id"]: (p, whole(p["price"]) * q) for p, q in entries} if kind == "p"
+             else {s["id"]: (s, whole(s["unit_price"]) * q) for s, q in cart_sets})
+    if iid not in lines:
+        flash("That item is not in the cart.", "error")
+        return pos_redirect()
+    row, gross = lines[iid]
+    qty = to_int((session.get("cart") if kind == "p" else session.get("sets") or {}).get(str(iid))) or 1
+    raw = (request.form.get("amount") or "").replace(",", "").replace(" ", "").strip()
+    amount = 0 if raw == "" else to_int(raw)
+    if amount is None or amount < 0 or amount > gross:
+        flash(f"Discount for {row['name']} must be a whole amount from 0 to {money(gross)}.", "error")
+        return pos_redirect()
+    disc = dict(session.get("disc") or {})
+    if amount:
+        disc[f"{kind}{iid}"] = [amount, qty]
+    else:
+        disc.pop(f"{kind}{iid}", None)
+    session["disc"] = disc
+    return pos_redirect()
 
 
 def set_catalog(q="", cat_id=None, need=None):
@@ -2164,7 +2377,8 @@ def pos():
 
     entries, goods_total = cart_entries()
     cart_sets, set_total = set_entries()
-    goods_total = whole(goods_total + set_total)
+    disc = cart_discounts(entries, cart_sets)
+    goods_total = whole(goods_total + set_total) - disc_total(disc)
     pays = payment_lines()
     total, paid, vat = pay_totals(d, pays, goods_total)
     held = d.execute("SELECT * FROM held_carts ORDER BY id DESC").fetchall()
@@ -2173,7 +2387,7 @@ def pos():
     short_by_id = {s["id"]: s for s in shortages}
     cat_name = next((c["name"] for c in chips if c["id"] == cat_id), "Products")
     return render_template("pos.html", products=products, cart=entries, total=total,
-                           goods_total=goods_total, vat=vat, sets=sets_for_pos,
+                           goods_total=goods_total, disc=disc, vat=vat, sets=sets_for_pos,
                            cart_sets=cart_sets, short=short_by_id,
                            cart_errors=cart_errors, home=home, shelf=shelf,
                            cat_name="Sets" if shelf else cat_name, q=q, cat=cat_id,
@@ -2188,7 +2402,7 @@ def pos():
                            pay_methods=payment_rows(active_only=True),
                            NOTE_KEYS=[r["key"] for r in payment_rows(active_only=True)
                                       if r["requires_note"]],
-                           pm_map=payment_map())
+                           pm_map=payment_map(), stalls=lend_stalls())
 
 
 @app.route("/pos/search")
@@ -2364,6 +2578,8 @@ def pos_clear():
     session["cart"] = {}
     session["sets"] = {}
     session["payments"] = []
+    session["disc"] = {}
+    session["once"] = secrets.token_hex(12)
     return pos_redirect()
 
 
@@ -2379,13 +2595,15 @@ def pos_hold():
     label = (request.form.get("label") or "").strip() or "Held cart"
     # v travels with the blob: a held cart written by an older build is recognisable
     # at resume time instead of being merged into a cart shaped differently.
-    data = json.dumps({"v": HELD_SCHEMA, "cart": cart, "sets": cart_sets, "payments": pays})
+    data = json.dumps({"v": HELD_SCHEMA, "cart": cart, "sets": cart_sets, "payments": pays,
+                       "disc": session.get("disc") or {}})
     db().execute("INSERT INTO held_carts (label, data, created_at) VALUES (?, ?, ?)",
                  (label, data, now_local()))
     db().commit()
     session["cart"] = {}
     session["sets"] = {}
     session["payments"] = []
+    session["disc"] = {}
     flash(f"Cart held: {label}.", "ok")
     return pos_redirect()
 
@@ -2418,7 +2636,8 @@ def pos_hold_resume(hid):
         swapped = tr("Previous cart")
         db().execute("INSERT INTO held_carts (label, data, created_at) VALUES (?, ?, ?)",
                      (swapped, json.dumps({"v": HELD_SCHEMA, "cart": session.get("cart", {}),
-                                           "sets": session.get("sets", {}), "payments": payment_lines()}),
+                                           "sets": session.get("sets", {}), "payments": payment_lines(),
+                                           "disc": session.get("disc") or {}}),
                       now_local()))
         db().commit()
     session["payments"] = []
@@ -2438,6 +2657,10 @@ def pos_hold_resume(hid):
         cart_sets[str(sid_i)] = min(cart_sets.get(str(sid_i), 0) + qty_i, MAX_QTY_PER_LINE)
     session["cart"] = cart
     session["sets"] = cart_sets
+    disc_blob = data.get("disc") if isinstance(data.get("disc"), dict) else {}
+    session["disc"] = {k: [a, n or 1] if n else a
+                       for k, (a, n) in ((str(k), disc_entry(v)) for k, v in disc_blob.items())
+                       if a and a > 0 and k[:1] in ("p", "s")}
     methods = payment_map()
     kept = []
     for pay in data.get("payments") or []:
@@ -2688,7 +2911,8 @@ def sold_out_culprit(conn, need, entries, cart_sets):
 def pos_checkout():
     entries, goods_total = cart_entries()
     cart_sets, set_total = set_entries()
-    goods_total = whole(goods_total + set_total)
+    disc = cart_discounts(entries, cart_sets)
+    goods_total = whole(goods_total + set_total) - disc_total(disc)
     pays = payment_lines()
     if not entries and not cart_sets:
         flash("Cart is empty.", "error")
@@ -2716,6 +2940,8 @@ def pos_checkout():
               for s, _ in cart_sets if gone[s["id"]]]
     cart_errors += broken
     if cart_errors or shortages:
+        if (dup := repeat_of("sale")):
+            return dup
         if cart_errors:
             flash(" | ".join(cart_errors), "error")
         if shortages:
@@ -2740,13 +2966,19 @@ def pos_checkout():
         sale_id = next_sale_id(conn)
         ref = f"SALE-{sale_id:05d}"
         stmts = checkout_statements(sale_id, ref, entries, cart_sets, need_lines, pays, pm_map,
-                                    total, paid, vat, item_count, cust_phone, cust_note, who)
+                                    total, paid, vat, item_count, cust_phone, cust_note, who, disc)
         try:
-            conn.script(stmts)
+            conn.script([once_statement("sale", sale_id)] + stmts)
             break
         except sqlite3.IntegrityError as exc:
             conn.rollback()
             msg = str(exc)
+            if "submit_tokens" in msg:
+                if (dup := repeat_of("sale")):
+                    return dup
+                if attempt < 2:                  # the token went to a loan whose reply was lost
+                    session["once"] = secrets.token_hex(12)
+                    continue
             if "stock_guards" in msg:
                 flash(f"Cannot complete the sale: {sold_out_culprit(db(), need, entries, cart_sets)} "
                       "was just sold out by another session. The cart is untouched - "
@@ -2757,13 +2989,43 @@ def pos_checkout():
                 flash("Could not save the sale - the cart is untouched, try again.", "error")
             app.logger.warning("checkout aborted (sale %s): %s", ref, exc)
             return pos_redirect(True)
-    session["cart"] = {}
-    session["sets"] = {}
-    session["payments"] = []
-    session["vat"] = False
-    session["customer"] = {}
+    end_cart()
     flash(f"Sale {ref} recorded - {money(total)}.", "ok")
     return redirect(url_for("receipt", sale_id=sale_id))
+
+
+def once_statement(kind, ref_id):
+    """Ties this sale/loan to the till's one-time token; a repeat of the same request fails here."""
+    return ("INSERT INTO submit_tokens (token, kind, ref_id, created_at) VALUES (?, ?, ?, ?)",
+            (session["once"], kind, ref_id, now_local()))
+
+
+def already_recorded(kind):
+    """The id of the sale/loan this session's token already produced, or None."""
+    row = db().execute("SELECT ref_id FROM submit_tokens WHERE token = ? AND kind = ?",
+                       (session.get("once", ""), kind)).fetchone()
+    return row[0] if row else None
+
+
+def end_cart(rotate=True):
+    """Empty the till after a sale or loan and start a new one-time token."""
+    for k, v in (("cart", {}), ("sets", {}), ("payments", []), ("vat", False), ("customer", {}), ("disc", {})):
+        session[k] = v
+    if rotate:
+        session["once"] = secrets.token_hex(12)
+
+
+def repeat_of(kind):
+    """The same request came twice: show what the first one recorded instead of recording again."""
+    rid = already_recorded(kind)
+    if rid is None:
+        return None
+    end_cart()
+    if kind == "sale":
+        flash("This sale was already recorded - here it is.", "ok")
+        return redirect(url_for("receipt", sale_id=rid))
+    flash("This loan was already recorded - here it is.", "ok")
+    return redirect(url_for("loan_detail", lid=rid))
 
 
 def next_sale_id(conn):
@@ -2775,7 +3037,7 @@ def next_sale_id(conn):
 
 
 def checkout_statements(sale_id, ref, entries, cart_sets, need_lines, pays, pm_map,
-                        total, paid, vat, item_count, cust_phone, cust_note, who):
+                        total, paid, vat, item_count, cust_phone, cust_note, who, disc=None):
     """The whole sale as one script. Every value travels as a bound parameter."""
     stmts = []
     if need_lines:
@@ -2787,22 +3049,25 @@ def checkout_statements(sale_id, ref, entries, cart_sets, need_lines, pays, pm_m
             "WHERE COALESCE((SELECT qty FROM products WHERE id = need.pid), -1) < need.qty",
             [v for pid, qty in need_lines for v in (pid, qty)]))
     stamp = now_local()
-    stmts.append(("""INSERT INTO sales (id, ref, total, paid, change, item_count, vat_amount,
+    disc = disc or {}
+    stmts.append(("""INSERT INTO sales (id, ref, total, paid, change, item_count, vat_amount, discount,
                                         customer_phone, customer_note, n_search, created_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                  (sale_id, ref, total, paid, max(paid - total, 0), item_count, vat,
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                  (sale_id, ref, total, paid, max(paid - total, 0), item_count, vat, disc_total(disc),
                    cust_phone or None, cust_note or None, blob_of(ref, cust_phone, cust_note),
                    stamp)))
-    stmts.append(("""INSERT INTO sale_items (sale_id, product_id, name, price, qty, line_total, n_name)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
+    stmts.append(("""INSERT INTO sale_items (sale_id, product_id, name, price, qty, line_total, discount, n_name)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                   [(sale_id, p["id"], p["name"], p["price"], qty,
-                    whole(p["price"] * qty), norm(p["name"])) for p, qty in entries]))
+                    whole(p["price"] * qty) - disc.get(f"p{p['id']}", 0), disc.get(f"p{p['id']}", 0),
+                    norm(p["name"])) for p, qty in entries]))
     if cart_sets:
         stmts.append(("""INSERT INTO sale_items (sale_id, product_id, set_id, name, price, qty,
-                                                 line_total, n_name)
-                        VALUES (?, NULL, ?, ?, ?, ?, ?, ?)""",
+                                                 line_total, discount, n_name)
+                        VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?)""",
                       [(sale_id, s["id"], s["name"], s["unit_price"], qty,
-                        whole(s["unit_price"] * qty), norm(s["name"])) for s, qty in cart_sets]))
+                        whole(s["unit_price"] * qty) - disc.get(f"s{s['id']}", 0), disc.get(f"s{s['id']}", 0),
+                        norm(s["name"])) for s, qty in cart_sets]))
     stmts.append(("""INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor,
                                                 sale_id, created_at)
                     SELECT id, qty, qty - ?, ?, 'sale', ?, ?, ? FROM products WHERE id = ?""",
@@ -2827,17 +3092,41 @@ def checkout_statements(sale_id, ref, entries, cart_sets, need_lines, pays, pm_m
 SALES_PAGE = int(os.environ.get("ERP_SALES_PAGE") or 100)
 
 
-@app.route("/sales")
-def sales():
-    """One page of sales at a time; count and takings are summed in SQL over every
-    match, so the page stays fast and the total stays right as history grows."""
-    methods = {r["key"]: r["label"] for r in payment_rows()}
-    q = request.args.get("q", "").strip()
-    page = max(to_int(request.args.get("page")) or 1, 1)
-    where, args = "1 = 1", []
+def clean_day(value):
+    """'2026-12-01' if it is a real date, else None."""
+    from datetime import date
+    value = (value or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
+
+
+def next_day(day):
+    from datetime import date, timedelta
+    return (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+
+
+def sales_filter(src):
+    """WHERE clause for the sales list and its Excel file: dates, Discounted, search words.
+    Returns (where, args, q, only_disc, day_from, day_to)."""
+    q = (src.get("q") or "").strip()
+    only_disc = src.get("disc") == "1"
+    d_from, d_to = clean_day(src.get("from")), clean_day(src.get("to"))
+    d_from, d_to = d_from or d_to, d_to or d_from
+    if d_from and d_to < d_from:
+        d_from, d_to = d_to, d_from
+    parts, args = [], []
+    if only_disc:
+        parts.append("discount > 0")
+    if d_from:
+        # created_at is shop-local 'YYYY-MM-DD HH:MM:SS' text, so a day is a plain string range
+        parts.append("sales.created_at >= ? AND sales.created_at < ?")
+        args += [d_from, next_day(d_to)]
     if q:
         head = ["sales.n_search"]
-        clauses = []
         for word in query_words(q):
             clause, extra = match_any(head, word)
             like = like_terms(word)
@@ -2851,10 +3140,38 @@ def sales():
                      + " OR EXISTS (SELECT 1 FROM warranty_lines wl"
                      "             WHERE wl.sale_id = sales.id"
                      "               AND wl.n_serial LIKE ? ESCAPE '\\')")
-            clauses.append(f"({group})")
+            parts.append(f"({group})")
             args += extra + [like, like, like]
-        if clauses:
-            where = " AND ".join(clauses)
+    return (" AND ".join(parts) or "1 = 1"), args, q, only_disc, d_from, d_to
+
+
+def period_summary(where, args):
+    """Money for the chosen days: real sales, refunds, and what came in by each payment type."""
+    agg = db().execute(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(refunded), 0) AS r, COALESCE(SUM(change), 0) AS c FROM sales"
+        " WHERE voided_at IS NULL AND " + where, args).fetchone()
+    labels = {r["key"]: r["label"] for r in payment_rows()}
+    order = {r["key"]: i for i, r in enumerate(payment_rows())}
+    rows = db().execute(
+        "SELECT method, COALESCE(SUM(amount), 0) AS a FROM payments WHERE sale_id IN"
+        " (SELECT id FROM sales WHERE voided_at IS NULL AND " + where + ") GROUP BY method", args).fetchall()
+    got = {r["method"]: whole(r["a"]) for r in rows}
+    if agg["c"]:
+        # over-payment comes back as cash change, so the drawer holds that much less
+        got["cash"] = got.get("cash", 0) - whole(agg["c"])
+    methods = sorted(({"key": k, "label": tr(labels.get(k, k)), "amount": a} for k, a in got.items() if a),
+                     key=lambda m: (order.get(m["key"], 99), m["key"]))
+    return {"sales": agg["n"], "refunded": whole(agg["r"]), "methods": methods}
+
+
+@app.route("/sales")
+def sales():
+    """One page of sales at a time; count and takings are summed in SQL over every
+    match, so the page stays fast and the total stays right as history grows."""
+    methods = {r["key"]: r["label"] for r in payment_rows()}
+    page = max(to_int(request.args.get("page")) or 1, 1)
+    where, args, q, only_disc, d_from, d_to = sales_filter(request.args)
+    period = period_summary(where, args) if d_from else None
     agg = db().execute(
         "SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN voided_at IS NULL THEN total - refunded END), 0) AS t"
         " FROM sales WHERE " + where, args).fetchone()
@@ -2891,21 +3208,144 @@ def sales():
         r["split"] = ", ".join(split.get(r["id"], []))
     if (request.args.get("format") == "json" or
             request.headers.get("X-Requested-With") == "xhr"):
-        return jsonify(q=q, total=whole(total), count=count, page=page, pages=pages, rows=[
+        return jsonify(q=q, total=whole(total), count=count, page=page, pages=pages, period=period,
+                       day_from=d_from, day_to=d_to, rows=[
             {"id": r["id"], "ref": r["ref"], "created_at": r["created_at"],
              "item_count": r["item_count"], "total": whole(r["total"]),
              "split": r["split"], "customer_phone": r["customer_phone"],
              "customer_note": r["customer_note"], "voided": bool(r.get("voided_at")),
              "refunded": whole(r.get("refunded") or 0),
-             "fully_refunded": bool(r.get("fully_refunded"))}
+             "fully_refunded": bool(r.get("fully_refunded")),
+             "discount": whole(r.get("discount") or 0)}
             for r in rows
         ])
     today = db().execute(
         "SELECT COUNT(*) AS n, COALESCE(SUM(total - refunded), 0) AS t FROM sales"
         " WHERE voided_at IS NULL AND created_at >= ?", (now_local()[:10],)).fetchone()
-    return render_template("sales.html", sales=rows, total=total, q=q,
-                           count=count, page=page, pages=pages,
+    return render_template("sales.html", sales=rows, total=total, q=q, only_disc=only_disc,
+                           count=count, page=page, pages=pages, period=period,
+                           day_from=d_from, day_to=d_to, today=now_local()[:10],
                            today_count=today["n"], today_total=today["t"])
+
+
+@app.route("/sales/days")
+def sales_days():
+    """The month calendar: sales count and takings (after refunds, voided left out) per day."""
+    month = request.args.get("month", "")
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        return jsonify(ok=False, error=tr("Pick a month like 2026-12.")), 400
+    y, m = int(month[:4]), int(month[5:])
+    end = f"{y + (m == 12):04d}-{(m % 12) + 1:02d}-01"
+    rows = db().execute(
+        "SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS n, COALESCE(SUM(total - refunded), 0) AS t"
+        " FROM sales WHERE voided_at IS NULL AND created_at >= ? AND created_at < ? GROUP BY d",
+        (month + "-01", end)).fetchall()
+    return jsonify(ok=True, month=month, days={r["d"]: {"n": r["n"], "t": whole(r["t"])} for r in rows})
+
+
+SALES_EXPORT_HEAD = ["Sale", "Date", "Time", "Items", "Discount", "VAT", "Total", "Refunded", "Net"]
+SALES_EXPORT_TAIL = ["Customer phone", "Customer note", "Status"]
+ITEMS_EXPORT_HEAD = ["Sale", "Date", "Item", "Qty", "Price", "Discount", "Line total", "Status"]
+
+
+def xlsx_text_only(ws):
+    """Staff-typed text starting with = + - @ must never run as a formula in Excel."""
+    for row in ws.iter_rows():
+        for cell in row:
+            if isinstance(cell.value, str) and cell.value[:1] in ("=", "+", "-", "@"):
+                cell.data_type = "s"
+
+
+@app.route("/sales/export.xlsx", methods=["GET", "POST"])
+def sales_export():
+    """The sales list as Excel (admin only): same days, search and Discounted filter as on screen.
+    Sheet 1 one row per sale with a column per payment type; sheet 2 one row per line sold."""
+    if request.method == "POST":                 # the manager PIN was just typed: go on to the file
+        return redirect(request.full_path.rstrip("?"), 303)
+    from io import BytesIO
+    from flask import send_file
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+    where, args, _, _, d_from, d_to = sales_filter(request.args)
+    conn = db()
+    sales_rows = conn.execute(
+        "SELECT sales.*, (sales.refunded > 0 AND NOT EXISTS ("
+        "  SELECT 1 FROM sale_items si WHERE si.sale_id = sales.id AND si.qty >"
+        "  COALESCE((SELECT SUM(ri.qty) FROM refund_items ri WHERE ri.sale_item_id = si.id), 0)"
+        ")) AS fully_refunded FROM sales WHERE " + where + " ORDER BY sales.id", args).fetchall()
+    ids_sql = "SELECT id FROM sales WHERE " + where
+    paid = {}
+    for r in conn.execute("SELECT sale_id, method, SUM(amount) AS a FROM payments WHERE sale_id IN ("
+                          + ids_sql + ") GROUP BY sale_id, method", args).fetchall():
+        paid.setdefault(r["sale_id"], {})[r["method"]] = whole(r["a"])
+    for s in sales_rows:
+        if s["change"]:                  # change goes back in cash: the cash column is what stayed
+            got = paid.setdefault(s["id"], {})
+            got["cash"] = got.get("cash", 0) - whole(s["change"])
+    used = {m for d in paid.values() for m in d}
+    pm = [r for r in payment_rows() if r["key"] in used]
+    pm += [{"key": k, "label": k} for k in sorted(used - {r["key"] for r in pm})]
+
+    def status(s):
+        if s["voided_at"]:
+            return tr("Voided")
+        if s["fully_refunded"]:
+            return tr("Refunded")
+        return tr("Part refund") if s["refunded"] else ""
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = tr("Sales")[:31]
+    ws.append([tr(h) for h in SALES_EXPORT_HEAD] + [tr(r["label"]) for r in pm] + [tr(h) for h in SALES_EXPORT_TAIL])
+    sums = [0] * (len(SALES_EXPORT_HEAD) + len(pm))
+    for s in sales_rows:
+        when = s["created_at"] or ""
+        void = bool(s["voided_at"])
+        net = 0 if void else whole(s["total"]) - whole(s["refunded"])
+        nums = [s["item_count"], whole(s["discount"] or 0), whole(s["vat_amount"] or 0), whole(s["total"]),
+                whole(s["refunded"] or 0), net] + [paid.get(s["id"], {}).get(r["key"], 0) for r in pm]
+        ws.append([s["ref"], when[:10], when[11:16]] + nums
+                  + [s["customer_phone"], s["customer_note"], status(s)])
+        if not void:
+            for i, v in enumerate(nums):
+                sums[3 + i] += v or 0
+    ws.append([tr("Total"), None, None] + sums[3:])
+    for cell in ws[ws.max_row]:
+        cell.font = Font(bold=True)
+    money_cols = range(5, len(SALES_EXPORT_HEAD) + len(pm) + 1)
+    for row in ws.iter_rows(min_row=2):
+        for cell in row:
+            if cell.column in money_cols:
+                cell.number_format = "#,##0"
+    widths = [13, 11, 7, 7, 11, 10, 12, 11, 12] + [13] * len(pm) + [14, 28, 12]
+    for i, width in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = width
+
+    wi = wb.create_sheet(tr("Items sold")[:31])
+    wi.append([tr(h) for h in ITEMS_EXPORT_HEAD])
+    for r in conn.execute(
+            "SELECT s.ref, s.created_at, s.voided_at, i.name, i.qty, i.price, i.discount, i.line_total"
+            " FROM sale_items i JOIN sales s ON s.id = i.sale_id WHERE i.sale_id IN (" + ids_sql + ")"
+            " ORDER BY i.sale_id, i.id", args).fetchall():
+        wi.append([r["ref"], (r["created_at"] or "")[:10], r["name"], r["qty"], whole(r["price"]),
+                   whole(r["discount"] or 0), whole(r["line_total"]), tr("Voided") if r["voided_at"] else ""])
+    for row in wi.iter_rows(min_row=2):
+        for cell in row[4:7]:
+            cell.number_format = "#,##0"
+    for i, width in enumerate((13, 11, 36, 7, 12, 11, 12, 10), start=1):
+        wi.column_dimensions[get_column_letter(i)].width = width
+    for sheet in (ws, wi):
+        xlsx_text_only(sheet)
+        for cell in sheet[1]:
+            cell.font = Font(bold=True)
+        sheet.freeze_panes = "A2"
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    span = (d_from if d_from == d_to else f"{d_from}_{d_to}") if d_from else now_local()[:10]
+    return send_file(buf, as_attachment=True, download_name=f"sales-{span}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.route("/sales/<int:sale_id>")
@@ -2933,7 +3373,8 @@ def receipt(sale_id):
     return render_template("receipt.html", sale=sale, items=items, pays=pays,
                            commission=commission, surcharge=surcharge,
                            vat=sale["vat_amount"] or 0, methods=methods,
-                           refunds=refunds, returned=returned, can_refund=can_refund)
+                           refunds=refunds, returned=returned, can_refund=can_refund,
+                           loan=loan_of_sale(db(), sale_id))
 
 
 # ------------------------------------------------------------- shop settings
@@ -3191,6 +3632,11 @@ def sale_void(sale_id):
     if sale["refunded"]:
         flash(f"Sale {sale['ref']} already has a refund - refund the rest instead of voiding it.", "error")
         return redirect(url_for("receipt", sale_id=sale_id))
+    loan = loan_of_sale(conn, sale_id)
+    if loan:
+        flash(f"Sale {sale['ref']} came from loan {loan['ref']} - the stall still has the goods, so it "
+              "cannot be voided. Use a refund (tick restock only for goods that really came back).", "error")
+        return redirect(url_for("receipt", sale_id=sale_id))
     taken = stock_taken_by(conn, sale_id)
     who = actor()
     stmts = [
@@ -3246,7 +3692,7 @@ def refund_quote(lines, picks, sale, pays):
     for ln in lines:
         q = picks.get(ln["id"], 0)
         if q:
-            base = whole(ln["price"]) * q
+            base = whole(ln["line_total"] * q / ln["qty"]) if ln["qty"] else 0   # after any discount
             per_line[ln["id"]] = base + (whole(base * vat / goods) if vat and goods else 0)
     empties = all(picks.get(ln["id"], 0) >= ln["left"] for ln in lines)
     total = left if empties else min(sum(per_line.values()), left)
@@ -3278,7 +3724,9 @@ def sale_refund(sale_id):
                                picks=picks or {}, error=error, goods=goods, vat=vat,
                                refundable=refundable, left=refundable - whole(sale["refunded"] or 0),
                                reason=request.form.get("reason", ""),
-                               restock=request.method == "GET" or request.form.get("restock") == "1")
+                               # a payoff sale's goods are still at the stall: nothing to restock by default
+                               restock=(request.method == "GET" and not loan_of_sale(conn, sale_id))
+                                       or request.form.get("restock") == "1")
 
     if request.method == "GET":
         return page()
@@ -3341,6 +3789,534 @@ def sale_refund(sale_id):
     flash(f"Refunded {money(amount)} by {label}"
           + (" - items are back in stock." if back else "."), "ok")
     return redirect(url_for("receipt", sale_id=sale_id))
+
+
+# ------------------------------------------------------------------ loans
+def stall_rows(active_only=False):
+    """Stalls with what each still owes across its open loans."""
+    sql = """SELECT s.*, COALESCE((SELECT SUM(l.total - l.returned_amount - l.repaid) FROM loans l
+                                   WHERE l.stall_id = s.id AND l.status = 'open'), 0) AS open_balance
+             FROM stalls s"""
+    if active_only:
+        sql += " WHERE s.active = 1"
+    return [dict(r) for r in db().execute(sql + " ORDER BY s.active DESC, s.name").fetchall()]
+
+
+def stall_form():
+    f = request.form
+    return ((f.get("name") or "").strip()[:80], (f.get("contact") or "").strip()[:80] or None,
+            (f.get("note") or "").strip()[:200] or None)
+
+
+_STALL_CACHE = {"at": 0.0, "rows": None}
+STALL_CACHE_SECONDS = 60
+
+
+def lend_stalls():
+    """Stalls the till may lend to: active ones, name order. Every cart tap re-renders the
+    lend panel, so the list is kept for a minute instead of costing a Turso round trip per
+    tap; editing a stall clears it (other server instances catch up within the minute)."""
+    now = time.time()
+    if _STALL_CACHE["rows"] is None or now - _STALL_CACHE["at"] > STALL_CACHE_SECONDS:
+        _STALL_CACHE["rows"] = [dict(r) for r in db().execute(
+            "SELECT id, name FROM stalls WHERE active = 1 ORDER BY name").fetchall()]
+        _STALL_CACHE["at"] = now
+    return _STALL_CACHE["rows"]
+
+
+def loan_of_sale(conn, sale_id):
+    """The loan a sale was made from (its payoff), or None."""
+    row = conn.execute("SELECT id, ref FROM loans WHERE sale_id = ?", (sale_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def next_loan_id(conn):
+    seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'loans'").fetchone()
+    top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM loans").fetchone()[0]
+    return max(int(seq[0]) if seq else 0, int(top or 0)) + 1
+
+
+def valid_date(text):
+    """'YYYY-MM-DD' or None; anything else is a ValueError."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    return datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d")
+
+
+def loan_lines(entries, cart_sets, form):
+    """Cart lines at the price agreed with the stall: price_p<pid> / price_s<sid>,
+    whole tögrög from 0 up to retail; empty means retail. Returns (lines, error)."""
+    lines = []
+    for kind, row, qty, retail in ([("p", p, q, whole(p["price"])) for p, q in entries]
+                                   + [("s", s, q, whole(s["unit_price"])) for s, q in cart_sets]):
+        raw = (form.get(f"price_{kind}{row['id']}") or "").strip().replace(",", "").replace(" ", "")
+        price = retail if raw == "" else to_int(raw)
+        if price is None or price < 0 or price > retail:
+            return None, f"Price for {row['name']} must be a whole amount from 0 to {money(retail)}."
+        lines.append({"product_id": row["id"] if kind == "p" else None,
+                      "set_id": row["id"] if kind == "s" else None,
+                      "name": row["name"], "retail": retail, "price": price, "qty": qty})
+    return lines, None
+
+
+def lend_statements(loan_id, ref, stall_id, lines, need_lines, note, who):
+    """The whole handover as one script: guard, loan, lines, stock log, stock."""
+    stamp = now_local()
+    total = sum(ln["price"] * ln["qty"] for ln in lines)
+    stmts = []
+    if need_lines:
+        stmts.append((
+            "WITH need(pid, qty) AS (VALUES " + ", ".join("(?, ?)" for _ in need_lines) + ") "
+            "INSERT INTO stock_guards (id) SELECT 1 FROM need "
+            "WHERE COALESCE((SELECT qty FROM products WHERE id = need.pid), -1) < need.qty",
+            [v for pid, qty in need_lines for v in (pid, qty)]))
+    stmts.append(("""INSERT INTO loans (id, ref, stall_id, total, note, actor, created_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                  (loan_id, ref, stall_id, total, note or None, who, stamp)))
+    stmts.append(("""INSERT INTO loan_items (loan_id, product_id, set_id, name, retail, price, qty,
+                                            line_total, n_name)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                  [(loan_id, ln["product_id"], ln["set_id"], ln["name"], ln["retail"], ln["price"],
+                    ln["qty"], ln["price"] * ln["qty"], norm(ln["name"])) for ln in lines]))
+    stmts.append(("""INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor,
+                                                loan_id, created_at)
+                     SELECT id, qty, qty - ?, ?, 'loan', ?, ?, ? FROM products WHERE id = ?""",
+                  [(qty, -qty, who, loan_id, stamp, pid) for pid, qty in need_lines]))
+    stmts.append(("UPDATE products SET qty = qty - ? WHERE id = ? AND qty >= ?",
+                  [(qty, pid, qty) for pid, qty in need_lines]))
+    return stmts
+
+
+@app.route("/pos/lend", methods=["POST"])
+def pos_lend():
+    """Hand the cart to a stall on loan: stock leaves now, no sale until it is paid off."""
+    entries, _ = cart_entries()
+    cart_sets, _ = set_entries()
+    if not entries and not cart_sets:
+        flash("Cart is empty.", "error")
+        return pos_redirect()
+    if payment_lines():
+        flash("Remove the payments first - goods on loan are paid later, on the loan page.", "error")
+        return pos_redirect()
+    stall_id = to_int(request.form.get("stall_id"))
+    stall = db().execute("SELECT id, name FROM stalls WHERE id = ? AND active = 1",
+                         (stall_id,)).fetchone() if stall_id else None
+    if stall is None:
+        flash("Pick the stall that takes the goods.", "error")
+        return pos_redirect()
+    lines, err = loan_lines(entries, cart_sets, request.form)
+    if err:
+        flash(err, "error")
+        return pos_redirect()
+    if not sum(ln["price"] * ln["qty"] for ln in lines):
+        flash("A loan worth 0 is not a loan - give at least one item a price.", "error")
+        return pos_redirect()
+    need, cart_errors, _, shortages = cart_requirements(entries, cart_sets)
+    cart_errors += [f"{s['name']} - component missing: {', '.join(gone)}"
+                    for s, _ in cart_sets if (gone := missing_set_components(db(), s["id"]))]
+    if cart_errors or shortages:
+        if (dup := repeat_of("loan")):
+            return dup
+        if cart_errors:
+            flash(" | ".join(cart_errors), "error")
+        if shortages:
+            flash("Cannot lend - out of stock: " + ", ".join(
+                f"{s['name']} (needs {s['need']}, only {s['stock']} left)" for s in shortages), "error")
+        return pos_redirect()
+    note = clean_note(request.form.get("note"))
+    conn = db()
+    who = actor()
+    for attempt in range(3):
+        loan_id = next_loan_id(conn)
+        ref = f"LOAN-{loan_id:05d}"
+        try:
+            conn.script([once_statement("loan", loan_id)]
+                        + lend_statements(loan_id, ref, stall["id"], lines, list(need.items()), note, who))
+            break
+        except sqlite3.IntegrityError as exc:
+            conn.rollback()
+            if "submit_tokens" in str(exc):
+                if (dup := repeat_of("loan")):
+                    return dup
+                if attempt < 2:                  # the token went to a sale whose reply was lost
+                    session["once"] = secrets.token_hex(12)
+                    continue
+            if "stock_guards" in str(exc):
+                flash(f"Cannot lend: {sold_out_culprit(db(), need, entries, cart_sets)} was just sold "
+                      "out by another session. The cart is untouched - re-check stock and try again.",
+                      "error")
+            elif "loans" in str(exc) and attempt < 2:
+                continue
+            else:
+                flash("Could not save the loan - the cart is untouched, try again.", "error")
+            app.logger.warning("lend aborted (%s): %s", ref, exc)
+            return pos_redirect()
+    end_cart()
+    total = sum(ln["price"] * ln["qty"] for ln in lines)
+    flash(f"Loan {ref} given to {stall['name']} - {money(total)}.", "ok")
+    return redirect(url_for("loan_detail", lid=loan_id))
+
+
+# Optimistic check: the balance must still be exactly what this request read. Anything
+# that landed in between (a second till, a double click) aborts the whole script, so two
+# partial payments can never jointly clear a loan without one of them closing it.
+LOAN_GUARD = ("INSERT INTO stock_guards (id) SELECT 1 FROM loans WHERE id = ?"
+              " AND (status <> 'open' OR total - returned_amount - repaid <> ?)")
+
+
+def repay_methods():
+    """How a stall can pay: the till's methods minus note-only ones such as leasing."""
+    return [r for r in payment_rows(active_only=True) if not r["requires_note"]]
+
+
+def loan_balance(loan):
+    return whole(loan["total"]) - whole(loan["returned_amount"]) - whole(loan["repaid"])
+
+
+def loan_or_404(lid):
+    row = db().execute("""SELECT l.*, s.name AS stall, s.contact AS stall_contact FROM loans l
+                          JOIN stalls s ON s.id = l.stall_id WHERE l.id = ?""", (lid,)).fetchone()
+    if row is None:
+        abort(404)
+    d = dict(row)
+    d["balance"] = loan_balance(d)
+    return d
+
+
+def loan_item_rows(conn, lid):
+    out = []
+    for r in conn.execute("SELECT * FROM loan_items WHERE loan_id = ? ORDER BY id", (lid,)).fetchall():
+        d = dict(r)
+        d["left"] = d["qty"] - d["returned_qty"]
+        out.append(d)
+    return out
+
+
+def payoff_statements(conn, loan, pays, kept, who, stamp):
+    """Close a loan whose balance is now 0. pays: [(method, amount)] - every repayment,
+    the one being recorded included; kept: [(loan_item, qty)] the stall keeps.
+
+    The stall keeps goods -> one ordinary sale, dated now, carrying those lines and the
+    repayments as its payments. Stock already left at handover, so none moves here.
+    Card fees on a repayment are the shop's cost (the stall owes exactly the loan), so
+    they are recorded as absorbed. Returns (sale_id or None, statements)."""
+    if not kept:                     # everything came back and nothing was owed: no sale
+        return None, [("UPDATE loans SET status = 'cancelled', closed_at = ? WHERE id = ?",
+                       (stamp, loan["id"]))]
+    sale_id = next_sale_id(conn)
+    ref = f"SALE-{sale_id:05d}"
+    total = sum(it["price"] * q for it, q in kept)
+    note = f"Дотоод зээл {loan['ref']} · {loan['stall']}"
+    pm_map = payment_map()
+    stmts = [
+        ("""INSERT INTO sales (id, ref, total, paid, change, item_count, vat_amount, customer_note,
+                               n_search, created_at)
+            VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?, ?)""",
+         (sale_id, ref, total, total, sum(q for _, q in kept), note, blob_of(ref, note), stamp)),
+        ("""INSERT INTO sale_items (sale_id, product_id, set_id, name, price, qty, line_total, n_name)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+         [(sale_id, it["product_id"], it["set_id"], it["name"], it["price"], q, it["price"] * q,
+           norm(it["name"])) for it, q in kept]),
+    ]
+    rows = []
+    for method, amount in pays:
+        pct = (pm_map.get(method) or {}).get("commission_percent") or 0
+        rows.append((sale_id, method, amount, pct, "ABSORBED", whole(amount * pct / 100.0), None, ""))
+    if rows:
+        stmts.append(("""INSERT INTO payments (sale_id, method, amount, commission_percent,
+                                              commission_mode, commission_amount, note, n_note)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", rows))
+    stmts.append(("UPDATE loans SET status = 'paid', sale_id = ?, closed_at = ? WHERE id = ?",
+                  (sale_id, stamp, loan["id"])))
+    return sale_id, stmts
+
+
+def run_loan_script(build):
+    """build(conn) -> statements. Retries when a parallel checkout took the sale number;
+    False when the loan guard fired (changed under us) or the write failed."""
+    conn = db()
+    for attempt in range(3):
+        try:
+            conn.script(build(conn))
+            return True
+        except sqlite3.IntegrityError as exc:
+            conn.rollback()
+            if "sales" in str(exc) and "stock_guards" not in str(exc) and attempt < 2:
+                continue
+            app.logger.warning("loan change aborted: %s", exc)
+            return False
+    return False
+
+
+@app.route("/loans")
+def loans():
+    tab = "closed" if request.args.get("tab") == "closed" else "open"
+    where = "l.status = 'open'" if tab == "open" else "l.status <> 'open'"
+    rows = []
+    for r in db().execute(f"""SELECT l.*, s.name AS stall FROM loans l JOIN stalls s ON s.id = l.stall_id
+                              WHERE {where} ORDER BY l.id DESC LIMIT 500""").fetchall():
+        d = dict(r)
+        d["balance"] = loan_balance(d)
+        rows.append(d)
+    outstanding = db().execute("""SELECT COALESCE(SUM(total - returned_amount - repaid), 0) FROM loans
+                                  WHERE status = 'open'""").fetchone()[0]
+    return render_template("loans.html", loans=rows, tab=tab, outstanding=outstanding)
+
+
+@app.route("/loans/<int:lid>")
+def loan_detail(lid):
+    loan = loan_or_404(lid)
+    conn = db()
+    # one history: payments (by the date the stall paid) and returns, oldest first
+    history = [{"day": p["paid_on"], "at": p["created_at"], "kind": "pay", "method": p["method"],
+                "amount": p["amount"], "note": p["note"], "who": p["actor"]}
+               for p in conn.execute("SELECT * FROM loan_payments WHERE loan_id = ?", (lid,)).fetchall()]
+    history += [{"day": r["created_at"][:10], "at": r["created_at"], "kind": "return", "name": r["name"],
+                 "qty": r["qty"], "amount": r["amount"], "who": r["actor"]}
+                for r in conn.execute("""SELECT r.*, i.name FROM loan_returns r JOIN loan_items i
+                                         ON i.id = r.loan_item_id WHERE r.loan_id = ?""", (lid,)).fetchall()]
+    history.sort(key=lambda h: (h["day"], h["at"]))
+    return render_template("loan_detail.html", loan=loan, items=loan_item_rows(conn, lid),
+                           history=history, pay_methods=repay_methods(), today=now_local()[:10])
+
+
+@app.route("/loans/<int:lid>/pay", methods=["POST"])
+def loan_pay(lid):
+    loan = loan_or_404(lid)
+    back = redirect(url_for("loan_detail", lid=lid))
+    if loan["status"] != "open":
+        flash("This loan is closed - it takes no more payments.", "error")
+        return back
+    amount = to_int((request.form.get("amount") or "").replace(",", "").replace(" ", ""))
+    if amount is None or amount <= 0 or amount > loan["balance"]:
+        flash(f"Amount must be a whole number from 1 to {money(loan['balance'])}.", "error")
+        return back
+    method = request.form.get("method") or ""
+    if method not in {r["key"] for r in repay_methods()}:
+        flash("Pick how the stall paid.", "error")
+        return back
+    try:
+        paid_on = valid_date(request.form.get("paid_on")) or now_local()[:10]
+    except ValueError:
+        flash("Payment date must be a date like 2026-12-31.", "error")
+        return back
+    if paid_on > now_local()[:10]:
+        flash("Payment date cannot be in the future.", "error")
+        return back
+    note = clean_note(request.form.get("note"))
+    who, stamp = actor(), now_local()
+    closes = amount == loan["balance"]
+    sale_ref = {}
+
+    def build(conn):
+        stmts = [(LOAN_GUARD, (lid, loan["balance"])),
+                 ("""INSERT INTO loan_payments (loan_id, method, amount, paid_on, note, actor, created_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?)""", (lid, method, amount, paid_on, note or None, who, stamp)),
+                 ("UPDATE loans SET repaid = repaid + ? WHERE id = ?", (amount, lid))]
+        if closes:
+            pays = [(p["method"], p["amount"]) for p in conn.execute(
+                "SELECT method, amount FROM loan_payments WHERE loan_id = ? ORDER BY paid_on, id",
+                (lid,)).fetchall()] + [(method, amount)]
+            kept = [(it, it["left"]) for it in loan_item_rows(conn, lid) if it["left"] > 0]
+            sale_ref["id"], more = payoff_statements(conn, loan, pays, kept, who, stamp)
+            stmts += more
+        return stmts
+
+    if not run_loan_script(build):
+        flash("Someone changed this loan at the same moment - nothing was recorded. Check it and try again.",
+              "error")
+        return back
+    if closes:
+        flash(f"Loan {loan['ref']} is paid off - recorded as a sale.", "ok")
+    else:
+        flash(f"Payment of {money(amount)} recorded - {money(loan['balance'] - amount)} still owed.", "ok")
+    return back
+
+
+@app.route("/loans/stalls")
+def stalls():
+    return render_template("stalls.html", stalls=stall_rows(active_only=True))
+
+
+@app.route("/loans/stalls/new", methods=["POST"])
+def stall_new():
+    name, contact, note = stall_form()
+    if not name:
+        flash("Stall name is required.", "error")
+        return redirect(url_for("stalls"))
+    try:
+        # a deleted stall that had loans is only hidden: its name comes back to life instead
+        # of colliding with it
+        back = db().execute("UPDATE stalls SET active = 1, contact = ?, note = ? WHERE name = ? AND active = 0",
+                            (contact, note, name))
+        if not back.rowcount:
+            db().execute("INSERT INTO stalls (name, contact, note, created_at) VALUES (?, ?, ?, ?)",
+                         (name, contact, note, now_local()))
+        db().commit()
+        _STALL_CACHE["rows"] = None
+        flash("Stall added.", "ok")
+    except sqlite3.IntegrityError:
+        db().rollback()
+        flash("A stall with that name already exists.", "error")
+    return redirect(url_for("stalls"))
+
+
+@app.route("/loans/stalls/<int:sid>", methods=["POST"])
+def stall_update(sid):
+    name, contact, note = stall_form()
+    if not name:
+        flash("Stall name is required.", "error")
+        return redirect(url_for("stalls"))
+    try:
+        db().execute("UPDATE stalls SET name = ?, contact = ?, note = ? WHERE id = ?",
+                     (name, contact, note, sid))
+        db().commit()
+        _STALL_CACHE["rows"] = None
+        flash("Stall saved.", "ok")
+    except sqlite3.IntegrityError:
+        db().rollback()
+        flash("A stall with that name already exists.", "error")
+    return redirect(url_for("stalls"))
+
+
+@app.route("/loans/stalls/<int:sid>/delete", methods=["POST"])
+def stall_delete(sid):
+    """No loans ever: gone. Past loans only: hidden, so those loans keep the stall's name.
+    An open loan: refused until it is paid off, returned or cancelled."""
+    conn = db()
+    if conn.execute("SELECT 1 FROM loans WHERE stall_id = ? AND status = 'open' LIMIT 1", (sid,)).fetchone():
+        flash("This stall still has an open loan - settle it before deleting the stall.", "error")
+        return redirect(url_for("stalls"))
+    # the NOT EXISTS guards make each statement safe against a lend landing in between
+    gone = conn.execute("DELETE FROM stalls WHERE id = ? AND NOT EXISTS (SELECT 1 FROM loans WHERE stall_id = ?)",
+                        (sid, sid)).rowcount
+    if not gone:
+        conn.execute("UPDATE stalls SET active = 0 WHERE id = ? AND NOT EXISTS"
+                     " (SELECT 1 FROM loans WHERE stall_id = ? AND status = 'open')", (sid, sid))
+    conn.commit()
+    _STALL_CACHE["rows"] = None
+    flash("Stall deleted.", "ok")
+    return redirect(url_for("stalls"))
+
+
+LOAN_LOG_SQL = """INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor, loan_id,
+                                             created_at)
+                  SELECT id, qty, qty + ?, ?, ?, ?, ?, ? FROM products WHERE id = ?"""
+
+
+def loan_restock(lid, back, reason, who, stamp):
+    """Statements that put {product_id: qty} back on the shelf, logged against the loan."""
+    if not back:
+        return []
+    return [(LOAN_LOG_SQL, [(q, q, reason, who, lid, stamp, pid) for pid, q in back.items()]),
+            ("UPDATE products SET qty = qty + ? WHERE id = ?", [(q, pid) for pid, q in back.items()])]
+
+
+def loan_parts(conn, picks):
+    """{product_id: qty} for [(loan_item, qty)] - sets broken into their parts."""
+    back = {}
+    for it, q in picks:
+        if q <= 0:
+            continue
+        if it["product_id"] is not None:
+            back[it["product_id"]] = back.get(it["product_id"], 0) + q
+        elif it["set_id"] is not None:
+            for c in conn.execute("SELECT product_id, qty FROM set_products WHERE set_id = ?",
+                                  (it["set_id"],)).fetchall():
+                back[c["product_id"]] = back.get(c["product_id"], 0) + q * c["qty"]
+    return back
+
+
+@app.route("/loans/<int:lid>/return", methods=["POST"])
+def loan_return(lid):
+    """The stall hands back goods it could not sell: stock goes back, the debt drops."""
+    loan = loan_or_404(lid)
+    back_to = redirect(url_for("loan_detail", lid=lid))
+    if loan["status"] != "open":
+        flash("This loan is closed.", "error")
+        return back_to
+    conn = db()
+    items = loan_item_rows(conn, lid)
+    picks = []
+    for it in items:
+        raw = (request.form.get(f"ret_{it['id']}") or "").strip()
+        q = to_int(raw) if raw else 0
+        if q is None or q < 0 or q > it["left"]:
+            flash(f"{it['name']}: return 0 to {it['left']}.", "error")
+            return back_to
+        if q:
+            picks.append((it, q))
+    if not picks:
+        flash("Pick what the stall is bringing back.", "error")
+        return back_to
+    amount = sum(it["price"] * q for it, q in picks)
+    if amount > loan["balance"]:
+        flash(f"The stall has already paid for more than it would keep - it can bring back goods worth "
+              f"{money(loan['balance'])} at most.", "error")
+        return back_to
+    who, stamp = actor(), now_local()
+    closes = amount == loan["balance"]
+
+    def build(conn):
+        stmts = [(LOAN_GUARD, (lid, loan["balance"])),
+                 ("INSERT INTO stock_guards (id) SELECT 1 FROM loan_items WHERE id = ? AND qty - returned_qty < ?",
+                  [(it["id"], q) for it, q in picks]),
+                 ("""INSERT INTO loan_returns (loan_id, loan_item_id, qty, amount, actor, created_at)
+                     VALUES (?, ?, ?, ?, ?, ?)""",
+                  [(lid, it["id"], q, it["price"] * q, who, stamp) for it, q in picks]),
+                 ("UPDATE loan_items SET returned_qty = returned_qty + ? WHERE id = ?",
+                  [(q, it["id"]) for it, q in picks]),
+                 ("UPDATE loans SET returned_amount = returned_amount + ? WHERE id = ?", (amount, lid))]
+        stmts += loan_restock(lid, loan_parts(conn, picks), "loan return", who, stamp)
+        if closes:
+            taken = dict((it["id"], q) for it, q in picks)
+            kept = [(it, it["left"] - taken.get(it["id"], 0)) for it in items
+                    if it["left"] - taken.get(it["id"], 0) > 0]
+            pays = [(p["method"], p["amount"]) for p in conn.execute(
+                "SELECT method, amount FROM loan_payments WHERE loan_id = ? ORDER BY paid_on, id",
+                (lid,)).fetchall()]
+            stmts += payoff_statements(conn, loan, pays, kept, who, stamp)[1]
+        return stmts
+
+    if not run_loan_script(build):
+        flash("Someone changed this loan at the same moment - nothing was recorded. Check it and try again.",
+              "error")
+        return back_to
+    flash(f"Returned goods worth {money(amount)} - they are back in stock.", "ok")
+    return back_to
+
+
+def loan_cancel_guard_sql():
+    """Aborts the cancel if the loan moved since it was read - including a return of a
+    0-priced line, which changes no amount, only returned_qty."""
+    return ("INSERT INTO stock_guards (id) SELECT 1 FROM loans WHERE id = ?"
+            " AND (status <> 'open' OR repaid > 0 OR returned_amount <> ?"
+            "      OR (SELECT COALESCE(SUM(returned_qty), 0) FROM loan_items WHERE loan_id = ?) <> ?)")
+
+
+@app.route("/loans/<int:lid>/cancel", methods=["POST"])
+def loan_cancel(lid):
+    """Undo a loan nobody has paid on yet: every item still out goes back to stock."""
+    loan = loan_or_404(lid)
+    back_to = redirect(url_for("loan_detail", lid=lid))
+    if loan["status"] != "open" or loan["repaid"]:
+        flash("Only an open loan with no payments can be cancelled - take the goods back as a return instead.",
+              "error")
+        return back_to
+    conn = db()
+    who, stamp = actor(), now_local()
+    back = loan_parts(conn, [(it, it["left"]) for it in loan_item_rows(conn, lid)])
+    items = loan_item_rows(conn, lid)
+    stmts = [(loan_cancel_guard_sql(), (lid, loan["returned_amount"], lid, sum(it["returned_qty"] for it in items))),
+             ("UPDATE loans SET status = 'cancelled', closed_at = ? WHERE id = ?", (stamp, lid))]
+    stmts += loan_restock(lid, back, "loan cancelled", who, stamp)
+    if not run_loan_script(lambda c: stmts):
+        flash("Someone changed this loan at the same moment - nothing was recorded. Check it and try again.",
+              "error")
+        return back_to
+    flash(f"Loan {loan['ref']} cancelled - the goods are back in stock.", "ok")
+    return back_to
 
 
 # -------------------------------------------------- template globals

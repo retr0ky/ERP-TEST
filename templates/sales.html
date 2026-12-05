@@ -18,8 +18,44 @@
     <input name="q" id="sales-q" type="search" autocomplete="off" aria-label="{{ _('Search sales') }}"
            placeholder="{{ _('Search by sale number, phone, note or item') }}" value="{{ q }}">
   </label>
+  {% if only_disc %}<input type="hidden" name="disc" value="1">{% endif %}
+  <a class="chip-toggle {{ 'on' if only_disc }}" id="disc-chip" href="{{ url_for('sales', q=q or None, disc=None if only_disc else 1, **{'from': day_from, 'to': day_to}) }}"
+     {% if only_disc %}aria-current="true"{% endif %}>{{ _('Discounted') }}</a>
   <noscript><button class="btn ghost">{{ _('Search') }}</button></noscript>
 </form>
+
+{# Which days: quick buttons, or a month calendar with each day's takings. Applied live. #}
+<div class="period-bar">
+  <div class="period-chips" role="group" aria-label="{{ _('Which days') }}">
+    <button type="button" class="chip-toggle" data-period="all">{{ _('All') }}</button>
+    <button type="button" class="chip-toggle" data-period="today">{{ _('Today') }}</button>
+    <button type="button" class="chip-toggle" data-period="yesterday">{{ _('Yesterday') }}</button>
+    <button type="button" class="chip-toggle" data-period="week">{{ _('This week') }}</button>
+    <button type="button" class="chip-toggle" data-period="month">{{ _('This month') }}</button>
+    <button type="button" class="chip-toggle cal-btn" id="cal-btn" aria-expanded="false" aria-controls="cal">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+      <span id="cal-label">{{ _('Pick days') }}</span>
+    </button>
+  </div>
+  {% if is_admin %}
+  <a class="btn ghost" id="sales-xlsx" href="{{ url_for('sales_export', q=q or None, disc=1 if only_disc else None, **{'from': day_from, 'to': day_to}) }}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>
+    {{ _('Excel') }}</a>
+  {% endif %}
+</div>
+<div class="cal" id="cal" hidden>
+  <div class="cal-head">
+    <button type="button" class="btn tiny ghost" data-step="-1" aria-label="{{ _('Previous month') }}">‹</button>
+    <b id="cal-month"></b>
+    <button type="button" class="btn tiny ghost" data-step="1" aria-label="{{ _('Next month') }}">›</button>
+  </div>
+  <div class="cal-grid" id="cal-grid"></div>
+  <p class="cal-hint muted small" id="cal-hint"></p>
+</div>
+<div class="period-sum" id="sales-period" hidden>
+  <div class="pd-main"><span class="pd-label" id="pd-label"></span><b id="pd-total"></b><span class="muted small" id="pd-n"></span></div>
+  <div class="pd-methods" id="pd-methods"></div>
+</div>
 
 <div class="table-wrap">
 <table class="sales">
@@ -27,7 +63,7 @@
   <tbody id="sales-rows"{% if not sales %} hidden{% endif %}>
   {% for s in sales %}
     <tr class="{{ 'voided' if s['voided_at'] }}">
-      <td class="ref nowrap"><a href="{{ url_for('receipt', sale_id=s['id']) }}">{{ s['ref'] }}</a>{% if s['voided_at'] %} <span class="badge void">{{ _('VOIDED') }}</span>{% elif s['fully_refunded'] %} <span class="badge void">{{ _('REFUNDED') }}</span>{% elif s['refunded'] %} <span class="badge">{{ _('PART REFUND') }}</span>{% endif %}</td>
+      <td class="ref nowrap"><a href="{{ url_for('receipt', sale_id=s['id']) }}">{{ s['ref'] }}</a>{% if s['voided_at'] %} <span class="badge void">{{ _('VOIDED') }}</span>{% elif s['fully_refunded'] %} <span class="badge void">{{ _('REFUNDED') }}</span>{% elif s['refunded'] %} <span class="badge">{{ _('PART REFUND') }}</span>{% endif %}{% if s['discount'] %} <span class="badge disc-badge" title="{{ _('Discount') }}">−{{ s['discount'] | money }}</span>{% endif %}</td>
       <td class="when">{{ s['created_at'] }}</td>
       <td class="num">{{ s['item_count'] }}</td>
       <td class="num total nowrap">{{ s['total'] | money }}{% if s['refunded'] and not s['voided_at'] %}<div class="muted small">−{{ s['refunded'] | money }}</div>{% endif %}</td>
@@ -55,8 +91,8 @@
 </div>
 <div class="pager" id="sales-pager"{% if pages <= 1 %} hidden{% endif %}>
   <span class="count muted small" id="sales-pager-text">{{ _('{n} sales - page {page} of {pages}', n=count, page=page, pages=pages) }}</span>
-  <a class="btn tiny ghost" id="sales-newer" href="{{ url_for('sales', q=q or None, page=page - 1) }}"{% if page <= 1 %} hidden{% endif %}>{{ _('Newer') }}</a>
-  <a class="btn tiny ghost" id="sales-older" href="{{ url_for('sales', q=q or None, page=page + 1) }}"{% if page >= pages %} hidden{% endif %}>{{ _('Older') }}</a>
+  <a class="btn tiny ghost" id="sales-newer" href="{{ url_for('sales', q=q or None, disc=1 if only_disc else None, page=page - 1, **{'from': day_from, 'to': day_to}) }}"{% if page <= 1 %} hidden{% endif %}>{{ _('Newer') }}</a>
+  <a class="btn tiny ghost" id="sales-older" href="{{ url_for('sales', q=q or None, disc=1 if only_disc else None, page=page + 1, **{'from': day_from, 'to': day_to}) }}"{% if page >= pages %} hidden{% endif %}>{{ _('Older') }}</a>
 </div>
 
 <script>
@@ -75,9 +111,17 @@
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
   const fmt = ERP.money;
+  const ONLY_DISC = {{ only_disc | tojson }};
+  const TODAY = {{ today | tojson }}, LANG = {{ LANG | tojson }};
+  let FROM = {{ day_from | tojson }}, TO = {{ day_to | tojson }};
+  const INIT = {{ {'period': period, 'total': total | int, 'count': count} | tojson }};
   const T = {{ {'voided': _('VOIDED'), 'refunded': _('REFUNDED'), 'part': _('PART REFUND'), 'noMatch': _('No sales match “{q}”.'),
                'none': _('No sales recorded yet.'), 'failed': _('Search failed. Check the connection and try again.'),
-               'pager': _('{n} sales - page {page} of {pages}')} | tojson }};
+               'pager': _('{n} sales - page {page} of {pages}'), 'disc': _('Discount'),
+               'pick': _('Pick days'), 'one': _('{n} sale'), 'many': _('{n} sales'), 'refunded': _('Refunded'),
+               'tapOne': _('Tap a day - or two days for everything in between.'),
+               'tapTwo': _('Now tap the last day, or another period.'),
+               'noneIn': _('No sales on these days.'), 'calFailed': _('Could not load the calendar.')} | tojson }};
   const fill = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
 
   function rowHtml(s) {
@@ -88,7 +132,7 @@
     ].filter(Boolean).join('');
     return `
       <tr class="${s.voided ? 'voided' : ''}">
-        <td class="ref nowrap"><a href="/sales/${esc(s.id)}">${esc(s.ref)}</a>${s.voided ? ` <span class="badge void">${esc(T.voided)}</span>` : s.fully_refunded ? ` <span class="badge void">${esc(T.refunded)}</span>` : s.refunded ? ` <span class="badge">${esc(T.part)}</span>` : ''}</td>
+        <td class="ref nowrap"><a href="/sales/${esc(s.id)}">${esc(s.ref)}</a>${s.voided ? ` <span class="badge void">${esc(T.voided)}</span>` : s.fully_refunded ? ` <span class="badge void">${esc(T.refunded)}</span>` : s.refunded ? ` <span class="badge">${esc(T.part)}</span>` : ''}${s.discount ? ` <span class="badge disc-badge" title="${esc(T.disc)}">−${fmt(s.discount)}</span>` : ''}</td>
         <td class="when">${esc(s.created_at)}</td>
         <td class="num">${esc(s.item_count)}</td>
         <td class="num total nowrap">${fmt(s.total)}${s.refunded && !s.voided ? `<div class="muted small">−${fmt(s.refunded)}</div>` : ''}</td>
@@ -104,20 +148,29 @@
     pager.hidden = !(d.pages > 1);
     document.getElementById('sales-pager-text').textContent =
       fill(T.pager, { n: d.count, page: d.page, pages: d.pages });
-    const link = (n) => `{{ url_for('sales') }}?${new URLSearchParams(
-      Object.assign(target ? { q: target } : {}, { page: String(n) }))}`;
+    const link = (n) => `{{ url_for('sales') }}?${params(target, { page: String(n) })}`;
     const newer = document.getElementById('sales-newer');
     const older = document.getElementById('sales-older');
     newer.hidden = d.page <= 1; newer.href = link(d.page - 1);
     older.hidden = d.page >= d.pages; older.href = link(d.page + 1);
   }
 
+  // every link and fetch carries the same filters: search words, Discounted, the days
+  function params(q, extra) {
+    return new URLSearchParams(Object.assign(q ? { q } : {}, ONLY_DISC ? { disc: '1' } : {},
+                                             FROM ? { from: FROM, to: TO } : {}, extra || {}));
+  }
   function setUrl(q) {
     const url = new URL(window.location);
-    if (q) url.searchParams.set('q', q);
-    else url.searchParams.delete('q');
-    url.searchParams.delete('page');
+    url.search = params(q).toString();
     history.replaceState(null, '', url);
+    const x = document.getElementById('sales-xlsx');
+    if (x) x.href = `{{ url_for('sales_export') }}?${params(q)}`;
+    const dc = document.getElementById('disc-chip');
+    if (dc) {
+      const u = new URLSearchParams(Object.assign(q ? { q } : {}, ONLY_DISC ? {} : { disc: '1' }, FROM ? { from: FROM, to: TO } : {}));
+      dc.href = `{{ url_for('sales') }}?${u}`;
+    }
   }
 
   async function search(q) {
@@ -125,17 +178,18 @@
     const mine = ++seq;
     setUrl(target);
     try {
-      const r = await fetch(`{{ url_for('sales') }}?format=json&q=${encodeURIComponent(target)}`, {
+      const r = await fetch(`{{ url_for('sales') }}?${params(target, { format: 'json' })}`, {
         headers: { 'X-Requested-With': 'xhr' }
       });
       const d = await r.json();
       if (mine !== seq || input.value.trim() !== target) return;   // stale response
+      paintPeriod(d);
       const rows = d.rows || [];
       rowsEl.innerHTML = rows.map(rowHtml).join('');
       rowsEl.hidden = !rows.length;
       sumEl.hidden = !rows.length;
       emptyBox.hidden = rows.length > 0;
-      emptyEl.textContent = target ? fill(T.noMatch, { q: target }) : T.none;
+      emptyEl.textContent = target ? fill(T.noMatch, { q: target }) : FROM ? T.noneIn : T.none;
       totalEl.textContent = fmt(d.total || 0);
       paintPager(target, d);
     } catch (err) {
@@ -168,6 +222,124 @@
     clearTimeout(timer);
     search(input.value);
   });
+
+  /* ---- Which days ---- */
+  const D = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+  const S = (dt) => dt.toISOString().slice(0, 10);
+  const add = (s, n) => { const d = D(s); d.setUTCDate(d.getUTCDate() + n); return S(d); };
+  const PRESETS = {
+    all: [null, null],
+    today: [TODAY, TODAY],
+    yesterday: [add(TODAY, -1), add(TODAY, -1)],
+    week: [add(TODAY, -((D(TODAY).getUTCDay() + 6) % 7)), TODAY],     // the week starts on Monday
+    month: [TODAY.slice(0, 8) + '01', TODAY],
+  };
+  const short = (s) => (s.slice(0, 4) === TODAY.slice(0, 4) ? s.slice(5) : s);
+  const calBtn = document.getElementById('cal-btn'), cal = document.getElementById('cal');
+  const calGrid = document.getElementById('cal-grid'), calHint = document.getElementById('cal-hint');
+  let pending = null, shownMonth = (FROM || TODAY).slice(0, 7);
+  const monthCache = {};
+
+  function paintChips() {
+    let preset = null;
+    for (const k in PRESETS) if (PRESETS[k][0] === FROM && PRESETS[k][1] === TO) { preset = k; break; }
+    document.querySelectorAll('.period-chips [data-period]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.period === preset);
+      b.setAttribute('aria-pressed', String(b.dataset.period === preset));
+    });
+    calBtn.classList.toggle('on', !preset && !!FROM);
+    document.getElementById('cal-label').textContent =
+      !preset && FROM ? (FROM === TO ? short(FROM) : short(FROM) + ' – ' + short(TO)) : T.pick;
+  }
+  function paintPeriod(d) {
+    const box = document.getElementById('sales-period'), p = d.period;
+    box.hidden = !p;
+    if (!p) return;
+    const label = Array.from(document.querySelectorAll('.period-chips .on')).map((b) => b.textContent.trim())[0]
+      || (FROM === TO ? FROM : FROM + ' – ' + TO);
+    document.getElementById('pd-label').textContent = label;
+    document.getElementById('pd-total').textContent = fmt(d.total || 0);
+    document.getElementById('pd-n').textContent = fill(p.sales === 1 ? T.one : T.many, { n: p.sales });
+    document.getElementById('pd-methods').innerHTML = p.methods.map((m) =>
+      `<span><span class="muted">${esc(m.label)}</span> ${fmt(m.amount)}</span>`).join('') +
+      (p.refunded ? `<span><span class="muted">${esc(T.refunded)}</span> −${fmt(p.refunded)}</span>` : '');
+  }
+  function apply(from, to) {
+    FROM = from; TO = to;
+    paintChips();
+    clearTimeout(timer);
+    search(input.value);
+    if (!cal.hidden) drawCal();
+  }
+
+  const compact = (n) => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M'
+                       : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n);
+  function monthTitle(ym) {
+    const [y, m] = ym.split('-').map(Number);
+    return LANG === 'mn' ? `${y} оны ${m}-р сар`
+                         : new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  }
+  async function drawCal() {
+    const ym = shownMonth;
+    document.getElementById('cal-month').textContent = monthTitle(ym);
+    cal.querySelector('[data-step="1"]').disabled = ym >= TODAY.slice(0, 7);
+    calHint.textContent = pending ? T.tapTwo : T.tapOne;
+    if (!monthCache[ym]) {
+      try {
+        const r = await fetch(`{{ url_for('sales_days') }}?month=${ym}`, { headers: { 'X-Requested-With': 'xhr' } });
+        monthCache[ym] = (await r.json()).days || {};
+      } catch (err) { calHint.textContent = T.calFailed; return; }
+      if (ym !== shownMonth) return;
+    }
+    const days = monthCache[ym];
+    const max = Math.max(1, ...Object.values(days).map((v) => v.t));
+    const first = D(ym + '-01'), lead = (first.getUTCDay() + 6) % 7;
+    const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+    const names = LANG === 'mn' ? ['Да', 'Мя', 'Лх', 'Пү', 'Ба', 'Бя', 'Ня'] : ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+    let html = names.map((n) => `<span class="cal-wd">${n}</span>`).join('') + '<span></span>'.repeat(lead);
+    for (let i = 1; i <= last; i++) {
+      const day = ym + '-' + String(i).padStart(2, '0'), v = days[day];
+      const cls = ['cal-day'];
+      if (day === TODAY) cls.push('is-today');
+      if (pending ? day === pending : FROM && day >= FROM && day <= TO) cls.push('in-range');
+      if (!pending && (day === FROM || day === TO)) cls.push('is-end');
+      const title = v ? `${day}: ${fill(v.n === 1 ? T.one : T.many, { n: v.n })}, ${fmt(v.t)}` : day;
+      html += `<button type="button" class="${cls.join(' ')}" data-day="${day}"${day > TODAY ? ' disabled' : ''}` +
+              ` style="--heat:${v ? (0.12 + 0.6 * v.t / max).toFixed(2) : 0}" title="${esc(title)}">` +
+              `<span class="cd-n">${i}</span><span class="cd-t">${v ? compact(v.t) : ''}</span></button>`;
+    }
+    calGrid.innerHTML = html;
+  }
+  function openCal(open) {
+    cal.hidden = !open;
+    calBtn.setAttribute('aria-expanded', String(open));
+    if (open) { pending = null; shownMonth = (FROM || TODAY).slice(0, 7); drawCal(); }
+  }
+  document.querySelectorAll('.period-chips [data-period]').forEach((b) => b.addEventListener('click', () => {
+    pending = null; openCal(false);
+    apply(...PRESETS[b.dataset.period]);
+  }));
+  calBtn.addEventListener('click', () => openCal(cal.hidden));
+  cal.addEventListener('click', (e) => {
+    const step = e.target.closest('[data-step]');
+    if (step) {
+      const d = D(shownMonth + '-01'); d.setUTCMonth(d.getUTCMonth() + Number(step.dataset.step));
+      shownMonth = S(d).slice(0, 7); drawCal(); return;
+    }
+    const b = e.target.closest('.cal-day');
+    if (!b || b.disabled) return;
+    const day = b.dataset.day;
+    // first tap shows that one day; a second tap stretches it to a range
+    if (!pending) { pending = day; apply(day, day); }
+    else { const a = pending; pending = null; apply(a < day ? a : day, a < day ? day : a); }
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !cal.hidden) { openCal(false); calBtn.focus(); } });
+  document.addEventListener('click', (e) => {
+    // composedPath, not contains(): tapping a day redraws the grid, so the tapped button is gone by now
+    if (!cal.hidden && !e.composedPath().some((n) => n === cal || n === calBtn)) openCal(false);
+  });
+  paintChips();
+  paintPeriod(INIT);
 })();
 </script>
 {% endblock %}

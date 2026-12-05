@@ -8,3 +8,4 @@ erp.db
 .env.*
 !.env.example
 *.before-orphan-cleanup
+.superpowers/
