@@ -176,6 +176,18 @@ r = client().post("/inventory/import/apply", data=body(mapping={"4": "cost"}),
                   headers=dict(H, **{"Content-Type": "application/json"}))
 chk(r.status_code == 400 and "name" in r.get_json()["error"].lower(), "a name column is required", r.get_json())
 
+# ------------------------------------------------------------------ a big file: every group keeps rows in the preview
+big = [["Нэр", "Үнэ", "Тоо"]] + [[f"Bulk item {i}", 1000 + i, 1] for i in range(400)] + [["RTX 5060", 2500000, 1]]
+r = client().post("/inventory/import/check", data=json.dumps({"rows": big, "header": 0,
+                  "mapping": {"0": "name", "1": "price", "2": "qty"}, "update_existing": True, "qty_mode": "set"}),
+                  headers=dict(H, **{"Content-Type": "application/json"}))
+d = r.get_json()
+groups = {}
+for row in d["rows"]:
+    groups[row["status"]] = groups.get(row["status"], 0) + 1
+chk(d["summary"]["new"] == 400 and groups.get("new") == 300 and groups.get("update") == 1,
+    "a big file still shows the update row after 300 new ones", (d["summary"], groups))
+
 # ------------------------------------------------------------------ low-stock notice on the inventory page
 n_low = q("SELECT COUNT(*) FROM products WHERE active = 1 AND qty <= low_stock_at")[0][0]
 html = client().get("/inventory?q=zzzz-nothing").get_data(as_text=True)

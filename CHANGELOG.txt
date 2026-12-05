@@ -1,5 +1,14 @@
 ERP CHANGELOG (single file from 2026-11-24 onward)
 
+==== 2026-12-05: Clearer Excel import screen ====
+- After choosing a file: the result comes first ("4 new products - 1 row with problems is left out")
+  with the Import button beside it, instead of a bar stuck over the list.
+- The column table is folded into one line ("Columns found: Name <- ..."), opened with "Change columns"
+  (opens by itself when no name column is found).
+- Rows are shown one group at a time: New / Update / Problem / Other, each with its count and a
+  one-line explanation. Headings, total lines, duplicates and unchanged rows sit under Other.
+- Big files: up to 300 rows of each group are shown (updates were hidden behind 300 new rows).
+
 ==== 2026-12-05: Screen fixes after a full check (PC, tablet, phone) ====
 - Two-step buttons (Clear, Delete, Void...): asking "Sure?" no longer makes the button wider and pushes
   its neighbours (the till's Clear ran off the panel). The button keeps its size; MN text is shorter.

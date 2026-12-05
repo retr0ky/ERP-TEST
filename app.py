@@ -1554,6 +1554,7 @@ def inventory_export():
 # read (file -> rows + a guess), check (what each row would do, nothing written), apply.
 IMPORT_MAX_BYTES = 8 * 1024 * 1024
 IMPORT_FIELDS_HELP = ["Name", "SKU", "Barcode", "Category", "Supplier", "Cost", "Price", "Qty"]
+IMPORT_GROUPS = {"new": "new", "update": "update", "error": "error"}      # everything else is "other"
 IMPORT_CHANGE_LABELS = {"name": "Name", "sku": "SKU", "barcode": "Barcode", "category": "Category",
                         "supplier": "Supplier", "cost": "Cost", "price": "Price", "qty": "Qty", "restore": "restored"}
 
@@ -1688,9 +1689,14 @@ def inventory_import_check():
         req = (req[0], req[1], mapping, *req[3:])
     p = import_plan(req)
     out = p["rows"]
-    # every problem row, and the first 300 rows of the rest, is plenty for a preview
-    shown = [r for r in out if r["status"] in ("error", "skip")] + [r for r in out if r["status"] not in ("error", "skip")][:300]
-    shown.sort(key=lambda r: r["line"])
+    # the page lists one group at a time (new / update / problems / the rest): up to 300 rows of each
+    groups = {}
+    for r in out:
+        g = IMPORT_GROUPS.get(r["status"], "other")
+        groups.setdefault(g, [])
+        if len(groups[g]) < 300:
+            groups[g].append(r)
+    shown = sorted((r for rows in groups.values() for r in rows), key=lambda r: r["line"])
     for r in shown:
         if r["status"] == "update":
             r["note"] = ", ".join(tr(IMPORT_CHANGE_LABELS.get(c, c)) for c in r.get("changes") or [])

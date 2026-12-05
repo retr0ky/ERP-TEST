@@ -1357,25 +1357,63 @@ table.imp-map select { width: 100%; min-width: 8.5rem; }
 .imp-opts legend { font-weight: 600; margin-bottom: .375rem; font-size: var(--t-sm); }
 .imp-opts label { display: flex; align-items: center; gap: .5rem; font-size: var(--t-sm); }
 #imp-result.is-loading { opacity: .6; transition: opacity .15s; }
-.imp-sum { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
-.imp-chip { padding: .375rem .75rem; border-radius: 999px; border: 1px solid var(--rule); background: var(--surface); font-size: var(--t-sm); }
-.imp-chip b { font-variant-numeric: tabular-nums; }
-.imp-filter { display: flex; gap: .375rem; margin-bottom: .5rem; }
-.imp-filter .chip-toggle { min-height: 34px; background: var(--surface); color: var(--ink); font: inherit; font-size: var(--t-sm); cursor: pointer; }
-.imp-filter .chip-toggle.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.imp-flag { display: inline-block; margin: -.5rem 0 1rem; }
+
+/* the headline: what will be saved, and the one button */
+.imp-hero {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem 1.5rem; flex-wrap: wrap;
+  margin-bottom: 1rem; padding: 1rem 1.25rem; border-radius: var(--r-panel);
+  background: var(--surface); border: 1px solid var(--rule); box-shadow: var(--shadow-1, none);
+}
+.imp-hero p { margin: 0; }
+.imp-hero-main { font-size: var(--t-lg); font-weight: 600; letter-spacing: -.01em; }
+.imp-hero-main b { font-variant-numeric: tabular-nums; }
+.imp-hero-sub { margin-top: .25rem !important; color: var(--ink-2); font-size: var(--t-sm); }
+.imp-hero-sub.bad, .imp-hero.bad .imp-hero-main { color: var(--danger); }
+.imp-hero .btn.big { min-width: 14rem; }
+
+/* "Columns found": one line; the column table only when asked */
+.imp-cols { margin-bottom: 1rem; border: 1px solid var(--rule); border-radius: var(--r-panel); background: var(--surface); }
+.imp-cols > summary {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .375rem .75rem; padding: .75rem 1rem;
+  cursor: pointer; list-style: none; font-size: var(--t-sm);
+}
+.imp-cols > summary::-webkit-details-marker { display: none; }
+.imp-cols-label { color: var(--ink-2); }
+.imp-cols-list { display: contents; }
+.imp-col { white-space: nowrap; }
+.imp-col i { color: var(--ink-2); font-style: normal; font-size: var(--t-xs); }
+.imp-cols-edit { margin-left: auto; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.imp-cols[open] .imp-cols-edit { text-decoration: none; }
+.imp-cols-body { padding: 0 1rem 1rem; border-top: 1px solid var(--rule); }
+.imp-cols-body .imp-bar { margin: .75rem 0 .25rem; }
+
+/* one group of rows at a time */
+.imp-tabs { display: flex; flex-wrap: wrap; gap: .25rem; border-bottom: 1px solid var(--rule); margin-bottom: .5rem; }
+.imp-tabs button {
+  display: inline-flex; align-items: center; gap: .375rem; min-height: 42px; padding: 0 .875rem; margin-bottom: -1px;
+  border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-2); font: inherit; font-weight: 600; cursor: pointer;
+}
+.imp-tabs button b { min-width: 1.5rem; padding: 0 .375rem; border-radius: 999px; background: var(--surface-2); font-size: var(--t-xs); font-variant-numeric: tabular-nums; text-align: center; }
+.imp-tabs button.on { color: var(--ink); border-bottom-color: var(--ink); }
+.imp-tabs button.g-error b { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: var(--danger); }
+.imp-tabs button:disabled { opacity: .45; cursor: default; }
+.imp-tabs button:disabled b { background: var(--surface-2); color: inherit; }
+.imp-tab-hint { margin: 0 0 .5rem; }
 table.imp-rows { width: 100%; font-size: var(--t-sm); }
 table.imp-rows td { vertical-align: top; }
+td.bad { color: var(--danger); }
 .imp-st { display: inline-block; padding: .1rem .45rem; border-radius: 4px; font-size: var(--t-xs); font-weight: 600; white-space: nowrap;
           background: var(--surface-2); color: var(--ink-2); }
-.imp-st.st-new, .imp-chip.st-new { background: color-mix(in srgb, var(--ok) 16%, var(--surface)); color: var(--ink); }
-.imp-st.st-update, .imp-chip.st-update { background: color-mix(in srgb, var(--accent) 30%, var(--surface)); color: var(--ink); }
-.imp-st.st-error, .imp-chip.st-error { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: var(--danger); }
-.imp-st.st-heading { font-style: italic; }
-tr.st-same td, tr.st-blank td, tr.st-skip td { color: var(--ink-2); }
-.imp-go { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
-          margin-top: .75rem; padding: .75rem 0; background: var(--bg); border-top: 1px solid var(--rule); }
-.imp-go .bad { color: var(--danger); font-weight: 600; }
-@media (max-width: 560px) { .imp-go .btn.big { width: 100%; } }
+@media (max-width: 560px) {
+  .imp-hero .btn.big { width: 100%; min-width: 0; }
+  .imp-cols-edit { margin-left: 0; }
+  /* four tabs do not fit one line: a 2 x 2 set of buttons instead */
+  .imp-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: .375rem; border-bottom: 0; }
+  .imp-tabs button { justify-content: center; margin: 0; border: 1px solid var(--rule); border-radius: var(--r-ctl); background: var(--surface); }
+  .imp-tabs button.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+  .imp-tabs button.on b { background: color-mix(in srgb, var(--surface) 25%, transparent); color: inherit; }
+}
 @media (max-width: 560px) {
   .imp-inline { flex-wrap: wrap; width: 100%; }
   .imp-inline select { max-width: 100%; width: 100%; }

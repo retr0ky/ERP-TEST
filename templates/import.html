@@ -7,27 +7,45 @@
   <a class="btn ghost" href="{{ url_for('inventory_import_template') }}" download>{{ _('Blank template') }}</a>
   <a class="btn ghost" href="{{ url_for('inventory') }}">{{ _('Inventory') }}</a>
 </div>
-<p class="lede">{{ _('Use your own Excel or CSV file, in whatever layout it has. The columns are recognised for you - check them, see what each row will do, then import.') }}</p>
+<p class="lede" id="imp-lede">{{ _('Use your own Excel or CSV file, in whatever layout it has. The columns are recognised for you - check them, see what each row will do, then import.') }}</p>
 
-{# 1. the file #}
+{# the file: a big target first, a slim "change file" line once one is in #}
 <label class="imp-drop" id="imp-drop">
   <input type="file" id="imp-file" accept=".xlsx,.xlsm,.csv,.xls">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 15v4h14v-4"/></svg>
   <span class="imp-drop-main" id="imp-drop-text">{{ _('Choose a file, or drop it here') }}</span>
-  <span class="muted small">{{ _('Excel (.xlsx) or CSV, up to {n} MB', n=max_mb) }}</span>
+  <span class="muted small" id="imp-drop-sub" data-other="{{ _('Choose another file') }}">{{ _('Excel (.xlsx) or CSV, up to {n} MB', n=max_mb) }}</span>
 </label>
 
-{# 2. which column is which #}
-<section id="imp-setup" hidden>
-  <div class="imp-bar">
-    <b id="imp-name"></b>
-    <label class="imp-inline" id="imp-sheet-wrap" hidden>{{ _('Sheet') }} <select id="imp-sheet"></select></label>
-    <label class="imp-inline">{{ _('Column names are in row') }} <select id="imp-header"></select></label>
-    <span class="imp-flag" id="imp-remembered" hidden>{{ _('Same layout as last time - your column choices are back') }}</span>
+<section id="imp-result" hidden>
+  {# 1. what will happen, and the button #}
+  <div class="imp-hero" id="imp-hero">
+    <div class="imp-hero-text">
+      <p class="imp-hero-main" id="imp-hero-main"></p>
+      <p class="imp-hero-sub" id="imp-hero-sub"></p>
+    </div>
+    <button type="button" class="btn big" id="imp-apply" disabled>{{ _('Import') }}</button>
   </div>
-  <h2 class="imp-h">{{ _('What is in each column?') }}</h2>
-  <div class="table-wrap imp-map-wrap"><table class="imp-map" id="imp-map"></table></div>
 
+  {# 2. which column became what - one line, details on request #}
+  <details class="imp-cols" id="imp-cols">
+    <summary>
+      <span class="imp-cols-label">{{ _('Columns found:') }}</span>
+      <span class="imp-cols-list" id="imp-cols-list"></span>
+      <span class="imp-cols-edit">{{ _('Change columns') }}</span>
+    </summary>
+    <div class="imp-cols-body">
+      <div class="imp-bar">
+        <label class="imp-inline" id="imp-sheet-wrap" hidden>{{ _('Sheet') }} <select id="imp-sheet"></select></label>
+        <label class="imp-inline">{{ _('Column names are in row') }} <select id="imp-header"></select></label>
+      </div>
+      <p class="muted small">{{ _('Pick what each column holds. "Leave out" skips it.') }}</p>
+      <div class="table-wrap imp-map-wrap"><table class="imp-map" id="imp-map"></table></div>
+    </div>
+  </details>
+  <p class="imp-flag" id="imp-remembered" hidden>{{ _('Same layout as last time - your column choices are back') }}</p>
+
+  {# 3. two choices #}
   <div class="imp-opts">
     <fieldset>
       <legend>{{ _('Products the shop already has') }}</legend>
@@ -40,25 +58,22 @@
       <label><input type="radio" name="imp-qty" value="add"> {{ _('a delivery - add it to stock') }}</label>
     </fieldset>
   </div>
-</section>
 
-{# 3. what will happen #}
-<section id="imp-result" hidden>
-  <div class="imp-sum" id="imp-sum"></div>
-  <div class="imp-filter" role="group">
-    <button type="button" class="chip-toggle on" data-f="all">{{ _('All rows') }}</button>
-    <button type="button" class="chip-toggle" data-f="issues">{{ _('Only problems') }}</button>
+  {# 4. the rows, one group at a time #}
+  <div class="imp-tabs" role="tablist" id="imp-tabs">
+    <button type="button" role="tab" data-g="new">{{ _('New') }} <b></b></button>
+    <button type="button" role="tab" data-g="update">{{ _('Update') }} <b></b></button>
+    <button type="button" role="tab" data-g="error" class="g-error">{{ _('Problem') }} <b></b></button>
+    <button type="button" role="tab" data-g="other">{{ _('Other') }} <b></b></button>
   </div>
+  <p class="muted small imp-tab-hint" id="imp-tab-hint"></p>
   <div class="table-wrap"><table class="imp-rows">
-    <thead><tr><th class="num">{{ _('Row') }}</th><th>{{ _('Status') }}</th><th>{{ _('Name') }}</th><th>{{ _('Category') }}</th>
+    <thead><tr><th class="num">{{ _('Row') }}</th><th>{{ _('Name') }}</th><th>{{ _('Category') }}</th>
       <th>{{ _('SKU') }}</th><th class="num">{{ _('Cost') }}</th><th class="num">{{ _('Price') }}</th><th class="num">{{ _('Qty') }}</th><th>{{ _('Note') }}</th></tr></thead>
     <tbody id="imp-tbody"></tbody>
   </table></div>
+  <p class="muted small" id="imp-empty" hidden>{{ _('Nothing here.') }}</p>
   <p class="muted small" id="imp-more" hidden></p>
-  <div class="imp-go">
-    <span id="imp-go-text"></span>
-    <button type="button" class="btn big" id="imp-apply" disabled>{{ _('Import') }}</button>
-  </div>
 </section>
 {% endblock %}
 
@@ -68,20 +83,25 @@
   const T = {{ {
     'fields': {'': _('Leave out'), 'name': _('Name'), 'sku': _('SKU'), 'barcode': _('Barcode'), 'category': _('Category'),
                'supplier': _('Supplier'), 'cost': _('Cost'), 'price': _('Price'), 'qty': _('Qty')},
-    'status': {'new': _('New'), 'update': _('Update'), 'same': _('No change'), 'skip': _('Skipped'), 'error': _('Problem'),
-               'heading': _('Category heading'), 'blank': _('Not a product')},
-    'guessed': _('guessed from the values'), 'row': _('Row {n}'), 'reading': _('Reading the file...'),
+    'status': {'same': _('No change'), 'skip': _('Skipped'), 'heading': _('Category heading'), 'blank': _('Not a product')},
+    'hints': {'new': _('Products the shop does not have yet.'), 'update': _('Products the shop has - the note says what changes.'),
+              'error': _('These rows are left out. Fix them in Excel and choose the file again, or import without them.'),
+              'other': _('Category headings, total lines, duplicates and products that already match. Nothing is saved from these.')},
+    'guessed': _('guessed'), 'row': _('Row {n}'), 'reading': _('Reading the file...'),
     'noName': _('Pick the column that holds the product name.'), 'nothing': _('Nothing to import.'),
-    'go': _('{new} new and {upd} updated products will be saved. Rows with problems are left out.'),
+    'hNew': _('{n} new products'), 'hUpd': _('{n} updated'), 'hErr': _('{n} rows with problems are left out.'),
+    'hOk': _('All rows are fine.'), 'noneFound': _('none yet - press "Change columns"'),
     'apply': _('Import {n} products'), 'saving': _('Saving...'), 'failed': _('Something went wrong.'),
-    'more': _('Showing every problem and the first rows - {n} rows in the file.'), 'col': _('Column {n}')
+    'more': _('Showing the first {shown} of {n}.'), 'col': _('Column {n}')
   } | tojson }};
   const CSRF = {{ csrf_token | tojson }};
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fill = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
   const fmt = (n) => (n == null ? '' : ERP.money(n));
-  let book = null, si = 0, sheet = null, header = 0, mapping = {}, how = {}, seq = 0, timer = null, filter = 'all', last = null;
+  const GROUP = { new: 'new', update: 'update', error: 'error' };          // the rest is "other"
+  const ORDER = ['name', 'price', 'cost', 'qty', 'category', 'sku', 'barcode', 'supplier'];
+  let book = null, sheet = null, header = 0, mapping = {}, how = {}, seq = 0, timer = null, group = null, last = null;
 
   async function post(url, body, json) {
     const r = await fetch(url, { method: 'POST', body: json ? JSON.stringify(body) : body,
@@ -92,23 +112,25 @@
     return d;
   }
 
-  // ---- 1. file
+  // ---- the file
   async function readFile(f) {
     if (!f) return;
     $('imp-drop-text').textContent = T.reading;
     const fd = new FormData(); fd.append('file', f);
     const d = await post({{ url_for('inventory_import_read') | tojson }}, fd);
-    $('imp-drop-text').textContent = f.name;
-    if (!d.ok) { ERP.toast(d.error || T.failed, true); return; }
-    book = d; si = d.sheet || 0;
+    $('imp-file').value = '';                                           // the same file can be chosen again
+    if (!d.ok) { $('imp-drop-text').textContent = book ? book.filename : f.name; ERP.toast(d.error || T.failed, true); return; }
+    book = d; group = null;
     $('imp-drop').classList.add('has-file');
-    $('imp-name').textContent = d.filename;
+    $('imp-drop-text').textContent = d.filename;
+    $('imp-drop-sub').textContent = $('imp-drop-sub').dataset.other;
+    $('imp-lede').hidden = true;
     $('imp-sheet-wrap').hidden = d.sheets.length < 2;
     $('imp-sheet').innerHTML = d.sheets.map((s, i) => `<option value="${i}">${esc(s.name)} (${s.rows.length})</option>`).join('');
-    useSheet(si);
+    useSheet(d.sheet || 0);
   }
   function useSheet(i) {
-    si = i; sheet = book.sheets[i];
+    sheet = book.sheets[i];
     $('imp-sheet').value = i;
     header = sheet.header; mapping = Object.assign({}, sheet.mapping); how = Object.assign({}, sheet.how || {});
     $('imp-remembered').hidden = !sheet.remembered;
@@ -117,12 +139,18 @@
       return `<option value="${n}">${esc(fill(T.row, { n: n + 1 }))}${txt ? ' - ' + esc(txt.slice(0, 50)) : ''}</option>`;
     }).join('');
     $('imp-header').value = header;
-    $('imp-setup').hidden = false;
     drawMap();
     check();
   }
 
-  // ---- 2. columns
+  // ---- columns
+  const headText = (c) => { const h = (sheet.rows[header] || [])[c]; return h == null || h === '' ? fill(T.col, { n: +c + 1 }) : String(h); };
+  function drawCols() {
+    const used = Object.entries(mapping).sort((a, b) => ORDER.indexOf(a[1]) - ORDER.indexOf(b[1]));
+    $('imp-cols-list').innerHTML = used.length ? used.map(([c, f]) =>
+      `<span class="imp-col"><b>${esc(T.fields[f])}</b> ← ${esc(headText(c))}${how[c] === 'content' ? ` <i>(${esc(T.guessed)})</i>` : ''}</span>`).join('')
+      : `<span class="muted">${esc(T.noneFound)}</span>`;
+  }
   function drawMap() {
     const rows = sheet.rows, head = rows[header] || [];
     const width = Math.max(head.length, ...rows.slice(header + 1, header + 6).map((r) => r.length));
@@ -130,9 +158,8 @@
       `<option value="${k}"${(mapping[col] || '') === k ? ' selected' : ''}>${esc(label)}</option>`).join('');
     let h = '<thead><tr>';
     for (let c = 0; c < width; c++) {
-      const on = !!mapping[c];
-      h += `<th class="${on ? 'on' : 'off'}"><div class="imp-head">${esc(head[c] == null || head[c] === '' ? fill(T.col, { n: c + 1 }) : head[c])}</div>` +
-           `<select data-col="${c}" aria-label="${esc(head[c] || fill(T.col, { n: c + 1 }))}">${opts(c)}</select>` +
+      h += `<th class="${mapping[c] ? 'on' : 'off'}"><div class="imp-head">${esc(headText(c))}</div>` +
+           `<select data-col="${c}" aria-label="${esc(headText(c))}">${opts(c)}</select>` +
            (how[c] === 'content' ? `<div class="imp-guess">${esc(T.guessed)}</div>` : '') + '</th>';
     }
     h += '</tr></thead><tbody>';
@@ -140,6 +167,7 @@
       h += '<tr>' + Array.from({ length: width }, (_, c) => `<td class="${mapping[c] ? '' : 'off'}">${esc(r[c])}</td>`).join('') + '</tr>';
     });
     $('imp-map').innerHTML = h + '</tbody>';
+    drawCols();
   }
   $('imp-map').addEventListener('change', (e) => {
     const s = e.target.closest('select[data-col]'); if (!s) return;
@@ -154,7 +182,7 @@
   $('imp-sheet').addEventListener('change', () => useSheet(+$('imp-sheet').value));
   document.querySelectorAll('input[name=imp-upd], input[name=imp-qty]').forEach((r) => r.addEventListener('change', () => check()));
 
-  // ---- 3. what each row will do
+  // ---- what each row will do
   function body(guess) {
     return { rows: sheet.rows, header, mapping: guess ? {} : mapping, guess: !!guess, filename: book.filename,
              update_existing: document.querySelector('input[name=imp-upd]:checked').value === '1',
@@ -169,37 +197,53 @@
       if (mine !== seq) return;
       $('imp-result').classList.remove('is-loading');
       if (!d.ok) { ERP.toast(d.error || T.failed, true); return; }
-      if (d.mapping) { mapping = d.mapping; how = d.how || {}; }
-      drawMap();
+      if (d.mapping) { mapping = d.mapping; how = d.how || {}; drawMap(); }
       last = d; paint();
     }, guess ? 0 : 150);
   }
+  const counts = (s) => ({ new: s.new || 0, update: s.update || 0, error: s.error || 0,
+                           other: (s.same || 0) + (s.skip || 0) + (s.heading || 0) + (s.blank || 0) });
   function paint() {
-    const d = last, s = d.summary;
+    const d = last, n = counts(d.summary), go = n.new + n.update;
     $('imp-result').hidden = false;
-    $('imp-sum').innerHTML = ['new', 'update', 'same', 'skip', 'error', 'heading'].filter((k) => s[k])
-      .map((k) => `<span class="imp-chip st-${k}"><b>${s[k]}</b> ${esc(T.status[k])}</span>`).join('');
-    const rows = d.rows.filter((r) => filter === 'all' || r.status === 'error' || r.status === 'skip');
+    // the headline: what will be saved, then what is left out
+    const parts = [];
+    if (n.new) parts.push(fill(T.hNew, { n: `<b>${n.new}</b>` }));
+    if (n.update) parts.push(fill(T.hUpd, { n: `<b>${n.update}</b>` }));
+    $('imp-hero-main').innerHTML = !d.has_name ? esc(T.noName) : parts.length ? parts.join(' · ') : esc(T.nothing);
+    $('imp-hero-sub').textContent = n.error ? fill(T.hErr, { n: n.error }) : T.hOk;
+    $('imp-hero').classList.toggle('bad', !d.has_name);
+    $('imp-hero-sub').classList.toggle('bad', !!n.error);
+    const btn = $('imp-apply');
+    btn.disabled = !go || !d.has_name;
+    btn.textContent = fill(T.apply, { n: go });
+    if (!d.has_name) $('imp-cols').open = true;                       // nothing works without a name column
+    // the tabs
+    if (!group || !n[group]) group = ['new', 'update', 'error', 'other'].find((g) => n[g]) || 'new';
+    document.querySelectorAll('#imp-tabs [data-g]').forEach((b) => {
+      const g = b.dataset.g;
+      b.querySelector('b').textContent = n[g];
+      b.classList.toggle('on', g === group);
+      b.setAttribute('aria-selected', g === group);
+      b.disabled = !n[g];
+    });
+    $('imp-tab-hint').textContent = T.hints[group];
+    const rows = d.rows.filter((r) => (GROUP[r.status] || 'other') === group);
     $('imp-tbody').innerHTML = rows.map((r) => {
       const qty = r.status === 'update' && r.new_qty != null && r.new_qty !== r.old_qty ? `${r.old_qty} → ${r.new_qty}` : (r.qty == null ? '' : r.qty);
-      return `<tr class="st-${r.status}"><td class="num muted">${r.line}</td><td><span class="imp-st st-${r.status}">${esc(T.status[r.status] || r.status)}</span></td>` +
+      const note = group === 'other' ? `<span class="imp-st">${esc(T.status[r.status] || '')}</span> ${esc(r.status === 'same' || r.status === 'heading' ? '' : r.note)}` : esc(r.note);
+      return `<tr class="st-${r.status}"><td class="num muted">${r.line}</td>` +
         `<td>${esc(r.name)}</td><td>${esc(r.category)}</td><td class="muted">${esc(r.sku || r.barcode || '')}</td>` +
         `<td class="num">${fmt(r.cost)}</td><td class="num">${fmt(r.price)}</td><td class="num">${esc(qty)}</td>` +
-        `<td class="small ${r.status === 'error' ? 'bad' : 'muted'}">${esc(r.note)}</td></tr>`;
+        `<td class="small ${group === 'error' ? 'bad' : 'muted'}">${note}</td></tr>`;
     }).join('');
-    $('imp-more').hidden = d.total <= d.rows.length;
-    $('imp-more').textContent = fill(T.more, { n: d.total });
-    const n = (s.new || 0) + (s.update || 0);
-    const btn = $('imp-apply');
-    btn.disabled = !n || !d.has_name;
-    btn.textContent = fill(T.apply, { n });
-    $('imp-go-text').textContent = !d.has_name ? T.noName : n ? fill(T.go, { new: s.new || 0, upd: s.update || 0 }) : T.nothing;
-    $('imp-go-text').classList.toggle('bad', !d.has_name);
+    $('imp-empty').hidden = rows.length > 0;
+    $('imp-more').hidden = n[group] <= rows.length;
+    $('imp-more').textContent = fill(T.more, { shown: rows.length, n: n[group] });
   }
-  document.querySelector('.imp-filter').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-f]'); if (!b) return;
-    filter = b.dataset.f;
-    document.querySelectorAll('.imp-filter [data-f]').forEach((x) => x.classList.toggle('on', x === b));
+  $('imp-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-g]'); if (!b || b.disabled) return;
+    group = b.dataset.g;
     if (last) paint();
   });
   $('imp-apply').addEventListener('click', async () => {
