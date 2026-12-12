@@ -160,14 +160,18 @@ const parseMoney = (s) => { const n = parseInt(String(s || '').replace(/[^0-9\-]
 
 /* Count a money element from its old value to the new one. */
 function countTo(el, from, to, dur) {
-  if (!el || calm() || to === from) { if (el) el.textContent = ERP.money(to); return; }
+  if (!el || calm() || to === from) {
+    if (el) { el._count = 0; el.classList.remove('is-counting'); el.textContent = ERP.money(to); }
+    return;
+  }
   const t0 = performance.now(); dur = dur || 380;
   el._count = t0;
   el.classList.add('is-counting');
   (function step(now) {
     const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+    // a newer count, or a plain write, took over this number: never paint over it
+    if (el._count !== t0) return;
     el.textContent = ERP.money(Math.round(from + (to - from) * e));
-    if (el._count !== t0) return;            // a newer count took over this number
     if (k < 1) requestAnimationFrame(step); else { el.textContent = ERP.money(to); el.classList.remove('is-counting'); }
   })(t0);
 }
@@ -580,7 +584,7 @@ function initPay() {
     // a payment added or removed: the big number ticks to its new value; while typing it just follows
     const amt = document.getElementById('ps-due-amt'), to = state === 'change' ? change : left;
     if (typed === null && amt.dataset.v != null && +amt.dataset.v !== to && amt.dataset.state === state) countTo(amt, +amt.dataset.v, to, 200);
-    else { amt._count = 0; amt.textContent = fmt(to); }
+    else { amt._count = 0; amt.classList.remove('is-counting'); amt.textContent = fmt(to); }
     amt.dataset.v = to; amt.dataset.state = state;
     document.getElementById('ps-due-sub').innerHTML = txt(T.total) + ' <b id="t-total">' + fmt(t.total) + '</b>' +
       (t.paid > 0 ? ' · ' + txt(T.paid) + ' <b>' + fmt(t.paid) + '</b>' : '');
