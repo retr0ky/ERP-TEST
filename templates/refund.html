@@ -11,7 +11,8 @@
 
 {% if error %}<div class="flash error" role="alert">{{ error | tr }}</div>{% endif %}
 
-<form method="post" class="refund-form" id="refund-form">
+<form method="post" class="refund-form" id="refund-form" data-once>
+<input type="hidden" name="idem" value="{{ new_idem() }}">
 {{ csrf_field }}
   <div class="table-wrap">
   <table class="refund-lines">

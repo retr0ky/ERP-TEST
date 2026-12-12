@@ -19,15 +19,79 @@
   <script>
   /* Shared helpers - every page. */
   window.ERP = window.ERP || {};
-  ERP.t = {{ {'open': _('Open menu'), 'close': _('Close menu'), 'sure': _('Sure?')} | tojson }};
+  ERP.t = {{ {'open': _('Open menu'), 'close': _('Close menu'), 'sure': _('Sure?'), 'undo': _('Undo')} | tojson }};
   ERP.cur = {{ CURRENCY | tojson }};
+  ERP.calm = function () { return matchMedia("(prefers-reduced-motion: reduce)").matches; };
+
+  /* Back closes what is open. Opening a panel adds a history step; the phone's Back
+     gesture (or the browser's Back) then closes the panel instead of leaving the page.
+     Closing it any other way takes that step back off, so history stays as it was. */
+  ERP.backable = function (name, close) {
+    window.addEventListener("popstate", function () {
+      if (ERP._open === name) { ERP._open = null; close(true); }
+    });
+    return {
+      opened: function () {
+        if (ERP._open === name) return;
+        ERP._open = name;
+        try { history.pushState({ erpPanel: name }, ""); } catch (e) {}
+      },
+      closed: function () {
+        if (ERP._open !== name) return;
+        ERP._open = null;
+        if (history.state && history.state.erpPanel === name) history.back();
+      }
+    };
+  };
+
+  /* Swipe to close: drag a panel the way it came in. It follows the finger; let go
+     past a third of the way (or with a flick) and it closes, otherwise it springs
+     back. Both runs are CSS transitions from wherever the finger left it, so a new
+     touch can catch the panel mid-flight. dir: "left" | "right" | "down". */
+  ERP.swipe = function (panel, handle, dir, isOpen, close) {
+    if (!panel || !handle || !window.PointerEvent) return;
+    var sx, sy, t0, d = 0, live = false, id = null;
+    var axisX = dir !== "down", sign = dir === "left" ? -1 : 1;
+    handle.addEventListener("pointerdown", function (e) {
+      if (!isOpen() || e.pointerType === "mouse" || id !== null) return;
+      id = e.pointerId; sx = e.clientX; sy = e.clientY; t0 = performance.now(); d = 0; live = false;
+    });
+    handle.addEventListener("pointermove", function (e) {
+      if (e.pointerId !== id) return;
+      var dx = e.clientX - sx, dy = e.clientY - sy, along = (axisX ? dx : dy) * sign, across = axisX ? dy : dx;
+      if (!live) {
+        if (Math.abs(across) > 10 && Math.abs(across) > Math.abs(along)) { id = null; return; }   // a scroll, not a swipe
+        if (along < 10) return;
+        if (!axisX && panel.querySelector(".ps-body") && panel.querySelector(".ps-body").scrollTop > 0 && handle !== panel.querySelector(".ps-head")) { id = null; return; }
+        live = true; panel.style.transition = "none";
+        try { handle.setPointerCapture(id); } catch (err) {}
+      }
+      d = Math.max(0, along);
+      panel.style.transform = axisX ? "translateX(" + (sign * d) + "px)" : "translateY(" + d + "px)";
+    });
+    function end(e) {
+      if (e.pointerId !== id) return;
+      id = null;
+      if (!live) return;
+      live = false;
+      var size = axisX ? panel.offsetWidth : panel.offsetHeight;
+      var speed = d / Math.max(1, performance.now() - t0);
+      panel.style.transition = "";                 // hand back to the stylesheet's transition
+      if (d > size / 3 || speed > 0.6) { panel.style.transform = ""; close(); }
+      else { panel.style.transform = ""; }
+    }
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  };
   /* money like the server's |money filter: whole tögrög, 1,900,000₮ */
   ERP.money = function (n) {
     n = Math.floor((Number(n) || 0) + 0.5);
     var neg = n < 0 ? "-" : "";
     return neg + String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + ERP.cur;
   };
-  ERP.toast = function (msg, bad) {
+  /* toast(msg, bad, action): action = {label, run} adds a button (e.g. Undo) and keeps the
+     toast up long enough to reach it. */
+  ERP.toast = function (msg, bad, action) {
     var t = document.getElementById("erp-toast");
     if (!t) {
       t = document.createElement("div");
@@ -35,11 +99,17 @@
       document.body.appendChild(t);
     }
     t.textContent = msg;
-    t.className = "erp-toast" + (bad ? " bad" : "");
+    t.className = "erp-toast" + (bad ? " bad" : "") + (action ? " has-action" : "");
+    if (action) {
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "toast-act"; b.textContent = action.label;
+      b.addEventListener("click", function () { t.classList.remove("show"); action.run(); });
+      t.appendChild(b);
+    }
     void t.offsetWidth;
     t.classList.add("show");
     clearTimeout(t._timer);
-    t._timer = setTimeout(function () { t.classList.remove("show"); }, bad ? 3200 : 1600);
+    t._timer = setTimeout(function () { t.classList.remove("show"); }, action ? 6000 : bad ? 3200 : 1600);
   };
 
   </script>
@@ -67,6 +137,10 @@
     </a>
     <span class="here" aria-hidden="true">{{ self.title() }}</span>
     <div class="userbox">
+      <button type="button" class="cmdk-open" id="cmdk-open" aria-haspopup="dialog" aria-label="{{ _('Find a product or page') }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span class="cmdk-open-label">{{ _('Find') }}</span><kbd class="cmdk-kbd" aria-hidden="true">Ctrl K</kbd>
+      </button>
       <span class="who"><b>{{ me['username'] }}</b> · {{ me['role'] | tr }}</span>
     </div>
   </header>
@@ -113,6 +187,17 @@
       <a class="logout" href="{{ url_for('logout') }}">{{ _('Log out') }}</a>
     </div>
   </nav>
+  <dialog class="cmdk no-print" id="cmdk" aria-label="{{ _('Find a product or page') }}">
+    <div class="cmdk-box">
+      <label class="cmdk-field">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="cmdk-q" type="search" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true"
+               aria-controls="cmdk-list" aria-autocomplete="list" placeholder="{{ _('Product name, code or barcode, or a page') }}">
+      </label>
+      <ul class="cmdk-list" id="cmdk-list" role="listbox" aria-label="{{ _('Results') }}"></ul>
+      <p class="cmdk-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> {{ _('move') }}</span><span><kbd>Enter</kbd> {{ _('open') }}</span><span><kbd>Esc</kbd> {{ _('close') }}</span></p>
+    </div>
+  </dialog>
   {% endif %}
   <main class="{% block mainclass %}{% endblock %}">
     {% block flashes %}
@@ -131,15 +216,18 @@
         scrim = document.getElementById("drawer-scrim"), close = document.getElementById("menu-close");
     if (!btn || !drawer) return;
     var root = document.documentElement;
-    function set(open) {
+    var back = ERP.backable("menu", function () { set(false, true); });
+    function set(open, fromBack) {
       root.classList.toggle("menu-open", open);
       btn.setAttribute("aria-expanded", open ? "true" : "false");
       btn.setAttribute("aria-label", open ? ERP.t.close : ERP.t.open);
       if (open) {
+        back.opened();
         drawer.removeAttribute("inert");
         var first = drawer.querySelector(".drawer-links a.active") || drawer.querySelector(".drawer-links a");
         if (first) first.focus({ preventScroll: true });
       } else {
+        if (!fromBack) back.closed();
         drawer.setAttribute("inert", "");
         if (drawer.contains(document.activeElement)) btn.focus({ preventScroll: true });
       }
@@ -147,6 +235,7 @@
     btn.addEventListener("click", function () { set(!root.classList.contains("menu-open")); });
     close.addEventListener("click", function () { set(false); });
     scrim.addEventListener("click", function () { set(false); });
+    ERP.swipe(drawer, drawer, "left", function () { return root.classList.contains("menu-open"); }, function () { set(false); });
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && root.classList.contains("menu-open")) { e.stopPropagation(); set(false); }
     }, true);
@@ -263,6 +352,149 @@
     try { if (!localStorage.getItem(k)) { localStorage.setItem(k, "1"); el.classList.add("land"); } } catch (e) {}
   });
   </script>
+{% if me %}
+  <script>
+  /* Command menu: Ctrl+K (Cmd+K on a Mac) or the Find button. Pages and actions by name,
+     and products from the till search: on the Sell page a product goes into the cart,
+     elsewhere it opens (edit for an admin, stock adjust for a cashier). */
+  (function () {
+    var dlg = document.getElementById("cmdk"), q = document.getElementById("cmdk-q"),
+        list = document.getElementById("cmdk-list"), openBtn = document.getElementById("cmdk-open");
+    if (!dlg || !dlg.showModal) { if (openBtn) openBtn.hidden = true; return; }
+    var mac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+    document.querySelectorAll(".cmdk-kbd").forEach(function (k) { k.textContent = mac ? "\u2318K" : "Ctrl K"; });
+    var C = {{ {
+      'pages': _('Pages'), 'products': _('Products'), 'actions': _('Actions'), 'left': _('{n} left'), 'out': _('Out of stock'),
+      'none': _('Nothing matches.'), 'added': _('Added'), 'addHint': _('add to cart'), 'openHint': _('open'),
+      'dark': _('Dark theme'), 'light': _('Light theme'), 'lang': _('Монгол / English')
+    } | tojson }};
+    var ADMIN = {{ is_admin | tojson }};
+    var ON_POS = {{ (request.endpoint == 'pos') | tojson }};
+    var SEARCH = {{ url_for('pos_search') | tojson }};
+    var EDIT = {{ url_for('product_edit', pid=0) | tojson }}, ADJUST = {{ url_for('product_adjust', pid=0) | tojson }};
+    var PAGES = [
+      {label: {{ _('Sell') | tojson }}, url: {{ url_for('pos') | tojson }}, keys: "/"},
+      {label: {{ _('Inventory') | tojson }}, url: {{ url_for('inventory') | tojson }}},
+      {label: {{ _('Add product') | tojson }}, url: {{ url_for('product_new') | tojson }}},
+      {label: {{ _('Running low') | tojson }}, url: {{ url_for('inventory', low='1') | tojson }}},
+      {label: {{ _('Categories') | tojson }}, url: {{ url_for('inventory', tab='categories') | tojson }}},
+      {label: {{ _('Sales') | tojson }}, url: {{ url_for('sales') | tojson }}},
+      {label: {{ _('Loans') | tojson }}, url: {{ url_for('loans') | tojson }}},
+      {label: {{ _('Stalls') | tojson }}, url: {{ url_for('stalls') | tojson }}},
+      {% if is_admin %}
+      {label: {{ _('Import from Excel') | tojson }}, url: {{ url_for('inventory_import') | tojson }}},
+      {label: {{ _('Stock log') | tojson }}, url: {{ url_for('logs') | tojson }}},
+      {label: {{ _('Settings') | tojson }}, url: {{ url_for('shop_settings') | tojson }}},
+      {label: {{ _('Accounts') | tojson }}, url: {{ url_for('accounts') | tojson }}},
+      {% endif %}
+    ];
+    var ACTIONS = [
+      {label: C.dark, run: function () { setTheme("dark"); }},
+      {label: C.light, run: function () { setTheme("light"); }},
+      {label: C.lang, url: {{ url_for('set_lang', code=('en' if LANG == 'mn' else 'mn'), next=request.full_path) | tojson }}}
+    ];
+    function setTheme(t) {
+      var opt = document.querySelector('.theme-opt[data-theme-key="' + t + '"]');
+      if (opt) opt.click();
+    }
+    var items = [], hl = 0, seq = 0, timer = null, lastFocus = null;
+    function fold(s) { return String(s || "").toLocaleLowerCase(); }
+    function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+    function render(groups) {
+      items = []; list.replaceChildren();
+      groups.forEach(function (g) {
+        if (!g.rows.length) return;
+        list.append(el("li", "cmdk-group", g.title));
+        g.rows.forEach(function (r) {
+          var li = el("li", "cmdk-item"); li.setAttribute("role", "option"); li.id = "cmdk-i" + items.length;
+          if (r.image) { var im = el("img", "cmdk-thumb"); im.src = r.image; im.alt = ""; li.append(im); }
+          li.append(el("span", "cmdk-label", r.label));
+          if (r.meta) li.append(el("span", "cmdk-meta", r.meta));
+          if (r.keys) li.append(el("kbd", "cmdk-key", r.keys));
+          li.dataset.i = items.length; items.push(r); list.append(li);
+        });
+      });
+      if (!items.length) list.append(el("li", "cmdk-empty", C.none));
+      hl = Math.min(hl, Math.max(items.length - 1, 0)); paint();
+    }
+    function paint() {
+      list.querySelectorAll(".cmdk-item").forEach(function (li) {
+        var on = Number(li.dataset.i) === hl;
+        li.classList.toggle("on", on); li.setAttribute("aria-selected", on ? "true" : "false");
+        if (on) { q.setAttribute("aria-activedescendant", li.id); li.scrollIntoView({ block: "nearest" }); }
+      });
+    }
+    function refresh() {
+      var term = q.value.trim(), f = fold(term), mine = ++seq;
+      var pages = PAGES.filter(function (p) { return !f || fold(p.label).indexOf(f) >= 0; });
+      var acts = ACTIONS.filter(function (a) { return f && fold(a.label).indexOf(f) >= 0; });
+      render([{ title: C.pages, rows: pages }, { title: C.actions, rows: acts }]);
+      if (!term) return;
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        fetch(SEARCH + "?limit=7&q=" + encodeURIComponent(term), { headers: { "X-Requested-With": "xhr" } })
+          .then(function (r) { return r.json(); })
+          .then(function (rows) {
+            if (mine !== seq) return;
+            var prods = rows.map(function (p) {
+              return { label: p.name, image: p.image, product: p,
+                       meta: p.price + " · " + (p.qty > 0 ? C.left.replace("{n}", p.qty) : C.out),
+                       keys: ON_POS ? C.addHint : C.openHint };
+            });
+            // products first once the cashier is typing: that is what a search is for
+            render([{ title: C.products, rows: prods }, { title: C.pages, rows: pages }, { title: C.actions, rows: acts }]);
+          }).catch(function () {});
+      }, 120);
+    }
+    function choose(r) {
+      if (!r) return;
+      close();
+      if (r.run) { r.run(); return; }
+      if (r.url) { location.href = r.url; return; }
+      var p = r.product;
+      if (ON_POS && typeof erpFx === "function") {
+        erpFx({{ url_for('pos_add', pid=0) | tojson }}.replace(/\/0$/, "/" + p.id), null, C.added + ": " + p.name);
+      } else {
+        location.href = (ADMIN ? EDIT : ADJUST).replace(/\/0\//, "/" + p.id + "/");
+      }
+    }
+    dlg.addEventListener("cancel", function (e) { e.preventDefault(); close(); });
+    function open() {
+      if (dlg.open) return;
+      lastFocus = document.activeElement;
+      q.value = ""; hl = 0; refresh();
+      dlg.showModal(); q.focus();
+    }
+    function close() { if (dlg.open) dlg.close(); }
+    dlg.addEventListener("close", function () { if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true }); });
+    dlg.addEventListener("click", function (e) {
+      var li = e.target.closest(".cmdk-item");
+      if (li) { choose(items[Number(li.dataset.i)]); return; }
+      if (e.target === dlg) close();            // a click on the backdrop
+    });
+    q.addEventListener("input", function () { hl = 0; refresh(); });
+    q.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown") { e.preventDefault(); hl = Math.min(hl + 1, items.length - 1); paint(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); hl = Math.max(hl - 1, 0); paint(); }
+      else if (e.key === "Enter") { e.preventDefault(); choose(items[hl]); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+    });
+    if (openBtn) openBtn.addEventListener("click", open);
+    document.addEventListener("keydown", function (e) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); dlg.open ? close() : open(); }
+    });
+  })();
+  </script>
+  <script type="speculationrules">
+  {"prefetch": [{"where": {"and": [
+      {"selector_matches": ".drawer-links a, .cmdk a, a.tab, .tabs a"},
+      {"not": {"href_matches": "/logout"}},
+      {"not": {"href_matches": "/lang/*"}},
+      {"not": {"href_matches": "/*.xlsx"}},
+      {"not": {"href_matches": "/*export*"}}
+    ]}, "eagerness": "moderate"}]}
+  </script>
+  {% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

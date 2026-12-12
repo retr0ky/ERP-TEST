@@ -183,8 +183,10 @@
   document.querySelectorAll('input[name=imp-upd], input[name=imp-qty]').forEach((r) => r.addEventListener('change', () => check()));
 
   // ---- what each row will do
+  // one key per page: a resent import is recognised and saved once (see idem_statement)
+  const IDEM = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
   function body(guess) {
-    return { rows: sheet.rows, header, mapping: guess ? {} : mapping, guess: !!guess, filename: book.filename,
+    return { rows: sheet.rows, header, mapping: guess ? {} : mapping, guess: !!guess, filename: book.filename, idem: IDEM,
              update_existing: document.querySelector('input[name=imp-upd]:checked').value === '1',
              qty_mode: document.querySelector('input[name=imp-qty]:checked').value };
   }

@@ -1,6 +1,6 @@
 {# The till column. Returned on its own for X-FX requests (pos.html swaps it in place),
    so it must start with <div id="cart-panel"> and carry everything it needs. #}
-<div id="cart-panel">
+<div id="cart-panel"{% if undo_note %} data-undo="{{ undo_note }}" data-undo-url="{{ url_for('pos_undo') }}"{% endif %}>
 {% with msgs = get_flashed_messages(with_categories=true) %}
 {% for kind, msg in msgs %}<div class="flash {{ kind }}" role="status">{{ msg }}</div>{% endfor %}
 {% endwith %}
@@ -106,7 +106,7 @@
         <label for="lend-modal" class="btn ghost lend-btn" tabindex="0" title="{{ _('Give these goods to a stall on loan') }}"
                onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">{{ _('Lend') }}</label>
       {% endif %}
-      <form method="post" action="{{ url_for('pos_clear', q=q or None, cat=cat or None) }}" class="fx" data-confirm="1">
+      <form method="post" action="{{ url_for('pos_clear', q=q or None, cat=cat or None) }}" class="fx">
 {{ csrf_field }}
         <button class="btn ghost" title="{{ _('Empty the cart') }}">{{ _('Clear') }}</button>
       </form>

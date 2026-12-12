@@ -210,7 +210,14 @@ async function erpFx(url, body, okMsg) {
     const bar = now.querySelector('.mbar');
     if (bar && !hadBar) bar.classList.add('is-new');
     if (typeof initPay === 'function') initPay();
-    if (okMsg && isPhone()) ERP.toast(okMsg);
+    // the panel came back with the cart: keep its swipe, and drop the Back step if it closed
+    if (payToggle() && payToggle().checked) paySwipe();
+    else if (ERP._open === 'pay') payBack.closed();
+    if (now.dataset.undo) {
+      // a line came off (or the cart was cleared): offer to put it back
+      const undoUrl = now.dataset.undoUrl;
+      ERP.toast(now.dataset.undo, false, { label: ERP.t.undo, run: () => erpFx(undoUrl) });
+    } else if (okMsg && isPhone()) ERP.toast(okMsg);
   } else if (!r.ok) {
     // Never location.reload() - that throws away the cart mid-sale. Report and keep it.
     let msg = T.failed;
@@ -301,15 +308,26 @@ document.addEventListener('submit', function (e) {
     animateIn(setGrid);
     return hits.length;
   }
-  function paintProducts(items) {
+  function paintProducts(items, animate) {
     grid.replaceChildren(...items.map((p) => {
       const out = p.qty <= 0;
       const low = !out && p.low != null && p.qty <= p.low;
       return tile(addUrl.replace(/\/0$/, '/' + p.id), out ? ' oos' : '', p.name, p.category || '',
                   p.amount, out ? T.outOfStock : fill(T.left, { n: p.qty }), low ? 'low' : '');
     }));
-    animateIn(grid);
+    if (animate !== false) animateIn(grid);
   }
+  // Placeholder tiles while a shelf loads for the first time (never picked by Enter: not .tile)
+  function skeleton() {
+    grid.replaceChildren(...Array.from({ length: 8 }, () => {
+      const s = el('div', 'skel'); s.setAttribute('aria-hidden', 'true');
+      s.append(el('span', 'skel-line'), el('span', 'skel-line short'), el('span', 'skel-line'));
+      return s;
+    }));
+  }
+  /* Stale-while-revalidate: a shelf seen before paints at once from memory, then the
+     fresh copy from the server replaces it (stock numbers move as sales land). */
+  const seen = new Map();
   // while searching, products come before sets so a scan adds the exact product
   function tiles() { return [...document.querySelectorAll('#grid .tile, #set-grid .tile')].filter((b) => b.offsetParent); }
   function cards() { return [...document.querySelectorAll('#cat-cards .cat-card')].filter((b) => b.offsetParent); }
@@ -373,15 +391,10 @@ document.addEventListener('submit', function (e) {
       paintHl();
       return;
     }
-    grid.classList.add('is-loading');
-    try {
-      const qs = '?limit=' + LIMIT + (t ? '&q=' + encodeURIComponent(t) : '&cat=' + cat);
-      const r = await fetch(searchUrl + qs, { headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
-      const items = await r.json();
-      if (mine !== seq) return;
-      shown = k; hl = 0;
+    const cached = seen.get(k);
+    function show(items, animate) {
       prodWrap.hidden = false;
-      paintProducts(items);
+      paintProducts(items, animate);
       const nsets = t ? paintSets(t.toLowerCase().split(/\s+/).filter(Boolean)) : 0;
       if (setWrap) { setWrap.hidden = !nsets; more.after(setWrap); }
       title.textContent = t ? fill(T.results, { q: t }) : catName;
@@ -389,11 +402,31 @@ document.addEventListener('submit', function (e) {
       more.hidden = items.length < LIMIT;
       empty.hidden = items.length > 0 || nsets > 0;
       emptyText.textContent = t ? fill(T.noMatch, { q: t }) : fill(T.nothingIn, { name: catName });
+    }
+    if (cached) {
+      shown = k; hl = 0; show(cached.items, true); syncUrl(); paintHl();
+    } else if (!t) {
+      prodWrap.hidden = false; empty.hidden = true; title.textContent = catName; count.textContent = '';
+      if (setWrap) setWrap.hidden = true;
+      skeleton();
+    }
+    if (!cached) grid.classList.add('is-loading');     // a remembered shelf stays bright while it refreshes
+    try {
+      const qs = '?limit=' + LIMIT + (t ? '&q=' + encodeURIComponent(t) : '&cat=' + cat);
+      const r = await fetch(searchUrl + qs, { headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
+      const body = await r.text();
+      const items = JSON.parse(body);
+      if (mine !== seq) return;
+      if (seen.size > 40) seen.delete(seen.keys().next().value);
+      seen.set(k, { items, body });
+      if (cached && cached.body === body) return;          // nothing moved since last time
+      shown = k; hl = cached ? hl : 0;                      // a refresh must not jump the selection
+      show(items, !cached);
       syncUrl();
       paintHl();
     } catch (err) {
       if (mine !== seq) return;
-      ERP.toast(T.searchFailed, true);
+      if (!cached) { grid.replaceChildren(); ERP.toast(T.searchFailed, true); }
     } finally {
       if (mine === seq) grid.classList.remove('is-loading');
     }
@@ -494,8 +527,18 @@ function setPay(open) {
   t.checked = open;
   t.dispatchEvent(new Event('change', { bubbles: true }));
 }
+const payBack = ERP.backable('pay', () => setPay(false));
+document.addEventListener('DOMContentLoaded', () => { if (payToggle() && payToggle().checked) paySwipe(); });
+function paySwipe() {
+  // the panel is re-rendered with the cart, so its swipe is wired again each time
+  const sheet = document.querySelector('.paysheet'), head = sheet && sheet.querySelector('.ps-head');
+  if (!sheet || sheet.dataset.swipe) return;
+  sheet.dataset.swipe = '1';
+  ERP.swipe(sheet, head, isPhone() ? 'down' : 'right', () => !!(payToggle() && payToggle().checked), () => setPay(false));
+}
 document.addEventListener('change', (e) => {
   if (e.target.id !== 'pay-modal') return;
+  if (e.target.checked) { payBack.opened(); paySwipe(); } else payBack.closed();
   document.documentElement.classList.toggle('paying', e.target.checked);
   if (e.target.checked) setTimeout(() => { const a = document.getElementById('pay-amount'); if (a) a.focus({ preventScroll: true }); }, 60);
   else { const q = document.getElementById('pos-q'); if (q && !isPhone()) q.focus({ preventScroll: true }); }

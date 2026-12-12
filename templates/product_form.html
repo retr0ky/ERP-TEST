@@ -9,7 +9,8 @@
   <h1>{{ _('Edit product') if pid else _('New product') }}</h1>
   {% if pid %}<span class="spacer"></span><a class="btn ghost" href="{{ url_for('product_adjust', pid=pid) }}">{{ _('Adjust stock') }}</a>{% endif %}
 </div>
-<form method="post" class="form panel">
+<form method="post" class="form panel" data-once>
+<input type="hidden" name="idem" value="{{ new_idem() }}">
 {{ csrf_field }}
   <label class="wide">{{ _('Name') }}<input name="name" value="{{ p['name'] or '' }}" required autofocus></label>
   <label>{{ _('Brand') }}<input name="brand" value="{{ p['brand'] or '' }}"></label>

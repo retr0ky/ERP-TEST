@@ -3,7 +3,8 @@
 {% block content %}
 <h1>{{ _('Adjust stock') }}</h1>
 <p class="lede">{{ p['name'] }} · <b class="text">{{ p['qty'] }}</b> {{ _('in stock now') }}</p>
-<form method="post" class="form panel">
+<form method="post" class="form panel" data-once>
+<input type="hidden" name="idem" value="{{ new_idem() }}">
 {{ csrf_field }}
   <div class="choice" role="radiogroup" aria-label="{{ _('Direction') }}">
     <label><input type="radio" name="direction" value="in" checked>

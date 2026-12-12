@@ -605,6 +605,7 @@ def security_globals():
             "LANG": lang()}
 
 app.jinja_env.globals["CURRENCY"] = CURRENCY
+app.jinja_env.globals["new_idem"] = lambda: new_idem()
 app.jinja_env.globals["VAT_PERCENT"] = VAT_PERCENT
 app.jinja_env.filters["money"] = money
 
@@ -1715,6 +1716,7 @@ def inventory_import_apply():
     if err:
         return jsonify(ok=False, error=tr(err)), 400
     rows, header, mapping, update, mode, filename = req
+    key = idem_key(request.get_json(silent=True) or {})
     if "name" not in mapping.values():
         return jsonify(ok=False, error=tr("Pick the column that holds the product name.")), 400
     conn = db()
@@ -1725,7 +1727,7 @@ def inventory_import_apply():
 
     cats = {importer.fold(r["name"]): r["name"] for r in conn.execute("SELECT name FROM categories").fetchall()}
     sups = {importer.fold(r["name"]): r["name"] for r in conn.execute("SELECT name FROM suppliers").fetchall()}
-    stmts = []
+    stmts = [idem_statement("import", key)] if key else []
 
     def cat_name(v):
         if not v:
@@ -1813,6 +1815,9 @@ def inventory_import_apply():
         conn.script(stmts)
     except sqlite3.IntegrityError as exc:
         conn.rollback()
+        if is_repeat(exc):
+            flash("That import was already saved - nothing was imported twice.", "ok")
+            return jsonify(ok=True, added=0, updated=0, redirect=url_for("inventory"))
         app.logger.warning("import aborted: %s", exc)
         msg = ("A code (SKU) in the file is already used by another product - nothing was imported."
                if "sku" in str(exc).lower() else "The import could not be saved - nothing was imported.")
@@ -1896,7 +1901,10 @@ def product_new():
             flash(err, "error")
             return render_product_form(request.form, "Create")
         values = form_values(request.form)
+        key = idem_key()
         try:
+            if key:
+                db().execute(*idem_statement("product", key))
             cur = db().execute(
                 """INSERT INTO products (sku, name, cost, price, qty, low_stock_at, barcode,
                                          brand, model, specifications, category_id, supplier_id,
@@ -1913,8 +1921,11 @@ def product_new():
                                 VALUES (?, 0, ?, ?, 'new product', ?, ?)""",
                              (new_id, values[4], values[4], actor(), now_local()))
             db().commit()
-        except sqlite3.IntegrityError:
+        except sqlite3.IntegrityError as exc:
             db().rollback()
+            if is_repeat(exc):
+                flash("That product was already added - it was not added twice.", "ok")
+                return redirect(url_for("inventory"))
             flash("That SKU already exists.", "error")
             return render_product_form(request.form, "Create")
         flash("Product added.", "ok")
@@ -1985,16 +1996,20 @@ def product_adjust(pid):
                     return gate          # PIN accepted -> falls through and applies at once
             delta = qty if direction == "in" else -qty
             reason = (request.form.get("reason") or "manual adjustment").strip()[:200]
+            key = idem_key()
             try:
                 # Relative update in one transaction: a sale landing between the page
                 # load and this POST is never overwritten, and stock can't go negative.
-                d.script([
+                d.script(([idem_statement("adjust", key)] if key else []) + [
                     ("INSERT INTO stock_guards (id) SELECT 1 FROM products"
                      " WHERE id = ? AND qty + ? < 0", (pid, delta)),
                     (LOG_SQL, log_params(pid, delta, reason)),
                     ("UPDATE products SET qty = qty + ? WHERE id = ?", (delta, pid)),
                 ])
-            except sqlite3.IntegrityError:
+            except sqlite3.IntegrityError as exc:
+                if is_repeat(exc):
+                    flash("That stock change was already saved - it was not applied twice.", "ok")
+                    return redirect(url_for("inventory"))
                 now = d.execute("SELECT qty FROM products WHERE id = ?", (pid,)).fetchone()
                 flash(f"Cannot remove {qty} - only {now['qty'] if now else 0} in stock.", "error")
             else:
@@ -2291,7 +2306,7 @@ def cart_context():
 def cart_partial():
     # _cart_panel.html carries its own #cart-panel wrapper, so the fragment is exactly
     # one element and erpFx can swap outerHTML without a wrapper to unwrap.
-    return render_template("_cart_panel.html", **cart_context())
+    return render_template("_cart_panel.html", undo_note=session.pop("undo_note", None), **cart_context())
 
 
 def pos_redirect(include_open=False):
@@ -2618,6 +2633,8 @@ def category_filter(cat_id):
 @app.route("/")
 @app.route("/pos")
 def pos():
+    if "undo_note" in session:          # the Undo offer belongs to the fragment that followed the removal
+        session.pop("undo_note")        # (touch the cookie only when there is one: prefetched loads stay read-only)
     q = request.args.get("q", "").strip()
     shelf, cat_id = pos_cat_arg()
     home = not q and cat_id is None and shelf is None
@@ -2764,6 +2781,23 @@ def pos_add(pid):
     return pos_redirect()
 
 
+# ---- undo: the last line taken off (or the whole cart cleared) can be put back once.
+# session["undo"] holds what was removed; session["undo_note"] is the one-shot message the
+# next cart fragment carries, so the page can offer an Undo button on its toast.
+def remember_undo(kind, data, note):
+    session["undo"] = dict(data, kind=kind)
+    session["undo_note"] = note
+
+
+def line_undo(pid, qty, kind="p"):
+    """kind "p" is a product line, "s" a set line (session["cart"] / session["sets"])."""
+    table = "products" if kind == "p" else "sets"
+    name = (db().execute(f"SELECT name FROM {table} WHERE id = ?", (pid,)).fetchone() or {"name": "?"})["name"]
+    remember_undo("line", {"pid": str(pid), "qty": qty, "line": kind,
+                           "disc": (session.get("disc") or {}).get(f"{kind}{pid}")},
+                  tr("Removed: {name}", name=name))
+
+
 @app.route("/pos/add/set/<int:sid>", methods=["POST"])
 def pos_add_set(sid):
     s = db().execute("SELECT name FROM sets WHERE id = ? AND active = 1", (sid,)).fetchone()
@@ -2813,6 +2847,8 @@ def pos_dec_set(sid):
     cart_sets = session.get("sets", {})
     key = str(sid)
     if cart_sets.get(key, 0) <= 1:
+        if key in cart_sets:
+            line_undo(sid, 1, "s")
         cart_sets.pop(key, None)
     else:
         cart_sets[key] -= 1
@@ -2823,6 +2859,8 @@ def pos_dec_set(sid):
 @app.route("/pos/remove/set/<int:sid>", methods=["POST"])
 def pos_remove_set(sid):
     cart_sets = session.get("sets", {})
+    if str(sid) in cart_sets:
+        line_undo(sid, to_int(cart_sets[str(sid)]) or 1, "s")
     cart_sets.pop(str(sid), None)
     session["sets"] = cart_sets
     return pos_redirect()
@@ -2833,6 +2871,8 @@ def pos_dec(pid):
     cart = session.get("cart", {})
     key = str(pid)
     if cart.get(key, 0) <= 1:
+        if key in cart:
+            line_undo(pid, 1)
         cart.pop(key, None)
     else:
         cart[key] -= 1
@@ -2843,6 +2883,8 @@ def pos_dec(pid):
 @app.route("/pos/remove/<int:pid>", methods=["POST"])
 def pos_remove(pid):
     cart = session.get("cart", {})
+    if str(pid) in cart:
+        line_undo(pid, to_int(cart[str(pid)]) or 1)
     cart.pop(str(pid), None)
     session["cart"] = cart
     return pos_redirect()
@@ -2850,11 +2892,52 @@ def pos_remove(pid):
 
 @app.route("/pos/clear", methods=["POST"])
 def pos_clear():
+    if session.get("cart") or session.get("sets") or session.get("payments"):
+        remember_undo("cart", {"cart": session.get("cart") or {}, "sets": session.get("sets") or {},
+                               "disc": session.get("disc") or {},
+                               "payments": session.get("payments") or []},
+                      tr("Cart cleared"))
     session["cart"] = {}
     session["sets"] = {}
     session["payments"] = []
     session["disc"] = {}
     session["once"] = secrets.token_hex(12)
+    return pos_redirect()
+
+
+@app.route("/pos/undo", methods=["POST"])
+def pos_undo():
+    """Put back what the last remove or clear took off. It merges into the cart as it is
+    now, so anything rung up since the removal stays; it works once."""
+    undo = session.pop("undo", None)
+    session.pop("undo_note", None)
+    if not isinstance(undo, dict):
+        flash("Nothing to undo.", "error")
+        return pos_redirect()
+    lines = {"p": dict(session.get("cart") or {}), "s": dict(session.get("sets") or {})}
+    disc = dict(session.get("disc") or {})
+
+    def put_back(kind, pid, qty):
+        pid, qty = to_int(pid), to_int(qty) or 0
+        if pid is not None and qty > 0:
+            box = lines[kind]
+            box[str(pid)] = min((to_int(box.get(str(pid))) or 0) + qty, MAX_QTY_PER_LINE)
+
+    if undo.get("kind") == "line":
+        kind = "s" if undo.get("line") == "s" else "p"
+        put_back(kind, undo.get("pid"), undo.get("qty"))
+        if undo.get("disc") and f"{kind}{undo.get('pid')}" not in disc:
+            disc[f"{kind}{undo.get('pid')}"] = undo["disc"]
+    elif undo.get("kind") == "cart":
+        for pid, qty in (undo.get("cart") or {}).items():
+            put_back("p", pid, qty)
+        for sid, qty in (undo.get("sets") or {}).items():
+            put_back("s", sid, qty)
+        for k, v in (undo.get("disc") or {}).items():
+            disc.setdefault(k, v)
+        if not session.get("payments"):
+            session["payments"] = undo.get("payments") or []
+    session["cart"], session["sets"], session["disc"] = lines["p"], lines["s"], disc
     return pos_redirect()
 
 
@@ -3273,6 +3356,35 @@ def once_statement(kind, ref_id):
     """Ties this sale/loan to the till's one-time token; a repeat of the same request fails here."""
     return ("INSERT INTO submit_tokens (token, kind, ref_id, created_at) VALUES (?, ?, ?, ?)",
             (session["once"], kind, ref_id, now_local()))
+
+
+IDEM_RE = re.compile(r"[0-9a-f]{16,64}\Z")
+
+
+def new_idem():
+    """A fresh one-time key for a form that moves stock or money (see idem_statement)."""
+    return secrets.token_hex(12)
+
+
+def idem_key(source=None):
+    """The one-time key a form or JSON body came with, or None when it sent none."""
+    if source is None:
+        source = request.form
+    value = str(source.get("idem") or "").strip().lower()
+    return value if IDEM_RE.match(value) else None
+
+
+def idem_statement(kind, key):
+    """Claims a form's one-time key inside the same transaction as the change it makes.
+    The same form arriving twice (double click, a retried request, Back + resend) hits
+    the primary key, and the second change is rolled back whole. A failed change rolls
+    the claim back with it, so the cashier can simply try again."""
+    return ("INSERT INTO submit_tokens (token, kind, ref_id, created_at) VALUES (?, ?, 0, ?)",
+            (f"{kind}:{key}", kind, now_local()))
+
+
+def is_repeat(exc):
+    return "submit_tokens" in str(exc)
 
 
 def already_recorded(kind):
@@ -4035,7 +4147,8 @@ def sale_refund(sale_id):
                 for c in conn.execute("SELECT product_id, qty FROM set_products WHERE set_id = ?",
                                       (ln["set_id"],)).fetchall():
                     back[c["product_id"]] = back.get(c["product_id"], 0) + q * c["qty"]
-    stmts = [
+    key = idem_key()
+    stmts = ([idem_statement("refund", key)] if key else []) + [
         # a void, or another refund of the same lines, that landed first aborts this one
         ("INSERT INTO stock_guards (id) SELECT 1 FROM sales WHERE id = ? AND voided_at IS NOT NULL",
          (sale_id,)),
@@ -4056,7 +4169,10 @@ def sale_refund(sale_id):
                       [(q, pid) for pid, q in back.items()]))
     try:
         conn.script(stmts)
-    except sqlite3.IntegrityError:
+    except sqlite3.IntegrityError as exc:
+        if is_repeat(exc):
+            flash("That refund was already saved - it was not made twice.", "ok")
+            return redirect(url_for("receipt", sale_id=sale_id))
         flash("Someone changed this sale at the same moment - nothing was refunded. Check it and try again.",
               "error")
         return redirect(url_for("receipt", sale_id=sale_id))
