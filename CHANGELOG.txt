@@ -1,5 +1,18 @@
 ERP CHANGELOG (single file from 2026-11-24 onward)
 
+==== 2026-12-12: Quick finder, undo, save-once forms (branch feature/ux-polish) ====
+- Ctrl+K (Cmd+K on a Mac, or the Find button) opens a quick finder: products (Enter adds
+  to the cart on the Sell page), pages and a few actions, in English and Mongolian.
+- Undo: taking a product or set off the cart, or clearing it, shows a toast with Undo
+  for 6 s. The cart's Clear button no longer asks "Sure?" first.
+- Forms that move stock or money (adjust, refund, new product, Excel import) carry a
+  one-time key: sent twice, they are saved once.
+- Till: placeholder tiles while a shelf loads; a shelf seen before shows at once and
+  refreshes quietly.
+- Phones: Back and a swipe close the menu and the payment panel; spacing respects the
+  notch and home bar; small cart buttons take a finger-sized tap.
+- Menu pages are fetched ahead on hover.
+
 ==== 2026-12-05: Clearer Excel import screen ====
 - After choosing a file: the result comes first ("4 new products - 1 row with problems is left out")
   with the Import button beside it, instead of a bar stuck over the list.
@@ -246,19 +259,6 @@ Run: cd ~/Desktop/ERP && python3 app.py  ->  http://127.0.0.1:5000  (POS is the 
 Open in Chromium: flatpak run org.chromium.Chromium --new-window http://127.0.0.1:5000
 
 =====================================================================
-
-Unreleased (feature/ux-polish)
-  - Ctrl+K (Cmd+K on a Mac, or the Find button) opens a quick finder: products (Enter adds
-    to the cart on the Sell page), pages and a few actions, in English and Mongolian.
-  - Undo: taking a product or set off the cart, or clearing it, shows a toast with Undo
-    for 6 s. The cart's Clear button no longer asks "Sure?" first.
-  - Forms that move stock or money (adjust, refund, new product, Excel import) carry a
-    one-time key: sent twice, they are saved once.
-  - Till: placeholder tiles while a shelf loads; a shelf seen before shows at once and
-    refreshes quietly.
-  - Phones: Back and a swipe close the menu and the payment panel; spacing respects the
-    notch and home bar; small cart buttons take a finger-sized tap.
-  - Menu pages are fetched ahead on hover.
 1. WHAT THIS APP IS
 =====================================================================
 Single-user local ERP, POS-first. Only active modules: POS, Inventory (with Categories + Deleted tabs), Suppliers, Sales/Receipt.
