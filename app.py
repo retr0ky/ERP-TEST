@@ -322,6 +322,8 @@ def login_gate():
         return None
     if current_user():
         return None
+    if wants_json():             # a till tap: say so, instead of handing the script a login page
+        return jsonify(ok=False, error="You are logged out - reload the page and log in again."), 401
     return redirect(url_for("login", nxt=request.path))
 
 
@@ -400,7 +402,7 @@ def csrf_gate():
     # session must never be able to delete or void on a forged request.
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         sent = request.form.get("csrf") or request.headers.get("X-CSRF-Token") or ""
-        if not hmac.compare_digest(sent, session.get("csrf", "")):
+        if not hmac.compare_digest(sent.encode(), session.get("csrf", "").encode()):
             msg = "Session expired - reload the page and try again."
             if wants_json():
                 return jsonify(ok=False, error=msg), 400
@@ -443,7 +445,7 @@ def admin_gate():
         # API / fetch callers must get JSON - a PIN form in an AJAX response is a parse error.
         return jsonify(ok=False, error=msg, code="ADMIN_REQUIRED"), 401
     back = request.full_path.rstrip("?")          # keep ?from=...&to=... and friends
-    return render_template("admin_pin.html", form=dict(request.form), pin_error=sent and msg,
+    return render_template("admin_pin.html", form=list(request.form.items(multi=True)), pin_error=sent and msg,
                            back=back, admin_window=ADMIN_WINDOW), 401
 
 
@@ -585,9 +587,9 @@ def logs():
            " FROM inventory_logs l LEFT JOIN products p ON p.id = l.product_id")
     args: list = []
     if q:
-        sql += " WHERE p.name LIKE ? OR l.actor LIKE ? OR l.reason LIKE ?"
-        like = f"%{q}%"
-        args = [like, like, like]
+        # product names through their casefolded column: LIKE alone is case-blind only for a-z
+        sql += " WHERE p.n_search LIKE ? ESCAPE '\\' OR l.actor LIKE ? OR l.reason LIKE ?"
+        args = [like_terms(q), f"%{q}%", f"%{q}%"]
     sql += " ORDER BY l.id DESC LIMIT 300"
     rows = db().execute(sql, args).fetchall()
     return render_template("logs.html", rows=rows, q=q)
@@ -1863,6 +1865,8 @@ def product_form_errors(form):
         return "Cost and price must be whole amounts, quantities whole numbers."
     if qty < 0 or low < 0:
         return "Values cannot be negative."
+    if qty > MAX_STOCK or low > MAX_STOCK:
+        return "That quantity is too large - was a barcode scanned into the box?"
     if (form.get("warranty_months") or "").strip() and months_of(form.get("warranty_months")) is None:
         return "Warranty must be 0 to 120 months, or empty to use the category's."
     return None
@@ -1881,6 +1885,11 @@ def form_values(form):
             (form.get("specifications") or "").strip() or None,
             to_int(form.get("category_id")),
             to_int(form.get("supplier_id")))
+
+
+def product_clash(exc):
+    return ("That category or supplier was deleted meanwhile - pick another one."
+            if "FOREIGN KEY" in str(exc).upper() else "That SKU already exists.")
 
 
 def render_product_form(p, action):
@@ -1913,9 +1922,9 @@ def product_new():
                                 VALUES (?, 0, ?, ?, 'new product', ?, ?)""",
                              (new_id, values[4], values[4], actor(), now_local()))
             db().commit()
-        except sqlite3.IntegrityError:
+        except sqlite3.IntegrityError as exc:
             db().rollback()
-            flash("That SKU already exists.", "error")
+            flash(product_clash(exc), "error")
             return render_product_form(request.form, "Create")
         flash("Product added.", "ok")
         return redirect(url_for("inventory"))
@@ -1934,26 +1943,28 @@ def product_edit(pid):
             flash(err, "error")
             return render_product_form(request.form, "Save")
         values = form_values(request.form)
+        # The form may have been open for a while: apply what was changed on it (10 -> 12 is
+        # +2) to the stock as it is now, so sales made meanwhile are not put back on the shelf.
+        seen = to_int(request.form.get("qty_was"))
+        delta = values[4] - (p["qty"] if seen is None else seen)
+        stmts = []
+        if delta:
+            stmts += [("INSERT INTO stock_guards (id) SELECT 1 FROM products WHERE id = ? AND qty + ? < 0", (pid, delta)),
+                      (LOG_SQL, log_params(pid, delta, "edited on product form"))]
+        stmts.append(("""UPDATE products SET sku=?, name=?, cost=?, price=?, qty=qty+?, low_stock_at=?,
+                              barcode=?, brand=?, model=?, specifications=?, category_id=?, supplier_id=?,
+                              n_search=?, n_sku=?, n_barcode=?, warranty_months=?
+                          WHERE id=?""",
+                      (*values[:4], delta, *values[5:], *product_stamp(values[0], values[1], values[6], values[7]),
+                       months_of(request.form.get("warranty_months")), pid)))
         try:
-            # Typing a new number on the form is still a stock move - log it against the
-            # stock as it is right now (a sale may have landed since the form opened).
-            db().execute("""INSERT INTO inventory_logs
-                            (product_id, old_qty, new_qty, delta, reason, actor, created_at)
-                            SELECT id, qty, ?, ? - qty, 'edited on product form', ?, ?
-                            FROM products WHERE id = ? AND qty <> ?""",
-                         (values[4], values[4], actor(), now_local(), pid, values[4]))
-            db().execute(
-                """UPDATE products SET sku=?, name=?, cost=?, price=?, qty=?, low_stock_at=?,
-                       barcode=?, brand=?, model=?, specifications=?, category_id=?, supplier_id=?,
-                       n_search=?, n_sku=?, n_barcode=?
-                   WHERE id=?""",
-                (*values, *product_stamp(values[0], values[1], values[6], values[7]), pid))
-            db().execute("UPDATE products SET warranty_months = ? WHERE id = ?",
-                         (months_of(request.form.get("warranty_months")), pid))
-            db().commit()
-        except sqlite3.IntegrityError:
-            db().rollback()
-            flash("That SKU already exists.", "error")
+            db().script(stmts)
+        except sqlite3.IntegrityError as exc:
+            if "stock_guards" in str(exc):
+                now = db().execute("SELECT qty FROM products WHERE id = ?", (pid,)).fetchone()
+                flash(f"Cannot remove {-delta} - only {now['qty'] if now else 0} in stock.", "error")
+            else:
+                flash(product_clash(exc), "error")
             return render_product_form(request.form, "Save")
         flash("Product updated.", "ok")
         return redirect(url_for("inventory"))
@@ -1977,6 +1988,8 @@ def product_adjust(pid):
             flash("Pick stock in or stock out.", "error")
         elif qty <= 0:
             flash("Quantity must be a positive whole number.", "error")
+        elif qty > MAX_STOCK:
+            flash("That quantity is too large - was a barcode scanned into the box?", "error")
         else:
             if direction == "out" and not is_admin():
                 # cashiers restock; taking stock out (damage, loss, shrinkage) needs the admin tier
@@ -2023,12 +2036,25 @@ def product_restore(pid):
 
 @app.route("/inventory/<int:pid>/purge", methods=["POST"])
 def product_purge(pid):
-    in_sets = db().execute("""SELECT s.name FROM set_products sp JOIN sets s ON s.id = sp.set_id
-                              WHERE sp.product_id = ? ORDER BY s.name""", (pid,)).fetchall()
-    if in_sets:
+    out = db().execute("""SELECT DISTINCT l.ref FROM loan_items i JOIN loans l ON l.id = i.loan_id
+                          WHERE l.status = 'open' AND i.product_id = ? ORDER BY l.id""", (pid,)).fetchall()
+    if out:
+        # The loan line would lose its product, and returned goods could not go back on the shelf.
+        flash("Cannot delete permanently - it is still out on loan: " + ", ".join(r["ref"] for r in out) + ".", "error")
+        return redirect(url_for("inventory", tab="deleted"))
+    in_sets = db().execute("""SELECT s.name, s.active FROM set_products sp JOIN sets s ON s.id = sp.set_id
+                              WHERE sp.product_id = ? AND (s.active = 1
+                                    OR EXISTS (SELECT 1 FROM sale_items WHERE set_id = s.id)
+                                    OR EXISTS (SELECT 1 FROM loan_items WHERE set_id = s.id))
+                              ORDER BY s.active DESC, s.name""", (pid,)).fetchall()
+    if in_sets and in_sets[0]["active"]:
         # Purging would silently drop it from these sets and change what they sell.
         flash("Cannot delete permanently - it is a component of: "
-              + ", ".join(r["name"] for r in in_sets) + ". Edit those sets first.", "error")
+              + ", ".join(r["name"] for r in in_sets if r["active"]) + ". Edit those sets first.", "error")
+        return redirect(url_for("inventory", tab="deleted"))
+    if in_sets:
+        flash("Cannot delete permanently - it was sold as part of a set, and refunds and warranty cards still "
+              "need it. It stays hidden here.", "error")
         return redirect(url_for("inventory", tab="deleted"))
     db().execute("DELETE FROM products WHERE id = ?", (pid,))
     db().commit()
@@ -2133,6 +2159,26 @@ def save_set_components(conn, sid, components):
                      (sid, pid, qty))
 
 
+def keep_sold_set(conn, sid, name, comps):
+    """Statements that freeze a set as it was sold, before its parts change. Refunds, loan
+    returns and warranty cards look a set's parts up through set_id, so past sales and loans
+    move to a hidden copy with the old parts; the set on the shelf keeps its id."""
+    old = {r["product_id"]: r["qty"] for r in conn.execute(
+        "SELECT product_id, qty FROM set_products WHERE set_id = ?", (sid,)).fetchall()}
+    used = conn.execute("SELECT EXISTS (SELECT 1 FROM sale_items WHERE set_id = ?)"
+                        " OR EXISTS (SELECT 1 FROM loan_items WHERE set_id = ?)", (sid, sid)).fetchone()[0]
+    if old == dict(comps) or not used:
+        return []
+    copy = "(SELECT MAX(id) FROM sets)"
+    return [("INSERT INTO sets (name, description, price, active, created_at)"
+             " SELECT ?, description, price, 0, created_at FROM sets WHERE id = ?",
+             (f"{name} (old {secrets.token_hex(4)})", sid)),
+            (f"INSERT INTO set_products (set_id, product_id, qty) SELECT {copy}, product_id, qty"
+             " FROM set_products WHERE set_id = ? ORDER BY id", (sid,)),
+            (f"UPDATE sale_items SET set_id = {copy} WHERE set_id = ?", (sid,)),
+            (f"UPDATE loan_items SET set_id = {copy} WHERE set_id = ?", (sid,))]
+
+
 @app.route("/inventory/sets/new", methods=["GET", "POST"])
 def set_new():
     if request.method == "GET":
@@ -2207,10 +2253,11 @@ def set_edit(sid):
                  components=[{"product_id": pid, "qty": qty} for pid, qty in comps])
         return render_set_form(s, active_products(), url_for("set_edit", sid=sid), "Save set")
     try:
-        conn.execute("UPDATE sets SET name = ?, description = ?, price = ? WHERE id = ?",
-                     (name, desc or None, price, sid))
-        save_set_components(conn, sid, comps)
-        conn.commit()
+        conn.script(keep_sold_set(conn, sid, s["name"], comps) + [
+            ("UPDATE sets SET name = ?, description = ?, price = ? WHERE id = ?", (name, desc or None, price, sid)),
+            ("DELETE FROM set_products WHERE set_id = ?", (sid,)),
+            ("INSERT INTO set_products (set_id, product_id, qty) VALUES (?, ?, ?)",
+             [(sid, pid, qty) for pid, qty in comps])])
     except sqlite3.IntegrityError:
         conn.rollback()
         flash("That set name already exists.", "error")
@@ -2764,6 +2811,23 @@ def pos_add(pid):
     return pos_redirect()
 
 
+@app.route("/pos/add", methods=["POST"])
+def pos_add_many():
+    """Several quick taps in one request: pid repeated once per tap, in tap order."""
+    pids = [p for p in map(to_int, request.form.getlist("pid")[:MAX_CART_LINES * 5]) if p is not None]
+    marks = ",".join("?" for _ in set(pids))
+    names = {r["id"]: r["name"] for r in db().execute(
+        f"SELECT id, name FROM products WHERE active = 1 AND id IN ({marks})", tuple(set(pids))).fetchall()}
+    problems = []
+    for pid in pids:
+        err = add_to_cart(pid, names[pid]) if pid in names else "Product not found."
+        if err and err not in problems:
+            problems.append(err)
+    for err in problems:
+        flash(err, "error")
+    return pos_redirect()
+
+
 @app.route("/pos/add/set/<int:sid>", methods=["POST"])
 def pos_add_set(sid):
     s = db().execute("SELECT name FROM sets WHERE id = ? AND active = 1", (sid,)).fetchone()
@@ -2850,15 +2914,25 @@ def pos_remove(pid):
 
 @app.route("/pos/clear", methods=["POST"])
 def pos_clear():
-    session["cart"] = {}
-    session["sets"] = {}
-    session["payments"] = []
-    session["disc"] = {}
+    empty_till()
     session["once"] = secrets.token_hex(12)
     return pos_redirect()
 
 
 # held carts -----------------------------------------------------------------
+def empty_till():
+    """A clean till: the next customer must not inherit this one's phone, note or VAT."""
+    session.update(cart={}, sets={}, payments=[], disc={}, customer={}, vat=False)
+
+
+def held_blob():
+    """The whole till as JSON. v travels with it: a held cart written by an older build is
+    recognisable at resume time instead of being merged into a cart shaped differently."""
+    return json.dumps({"v": HELD_SCHEMA, "cart": session.get("cart", {}), "sets": session.get("sets", {}),
+                       "payments": payment_lines(), "disc": session.get("disc") or {},
+                       "customer": customer_data(), "vat": bool(session.get("vat"))})
+
+
 @app.route("/pos/hold", methods=["POST"])
 def pos_hold():
     cart = session.get("cart", {})
@@ -2868,17 +2942,10 @@ def pos_hold():
         flash("Nothing to hold - cart is empty.", "error")
         return pos_redirect()
     label = (request.form.get("label") or "").strip() or "Held cart"
-    # v travels with the blob: a held cart written by an older build is recognisable
-    # at resume time instead of being merged into a cart shaped differently.
-    data = json.dumps({"v": HELD_SCHEMA, "cart": cart, "sets": cart_sets, "payments": pays,
-                       "disc": session.get("disc") or {}})
     db().execute("INSERT INTO held_carts (label, data, created_at) VALUES (?, ?, ?)",
-                 (label, data, now_local()))
+                 (label, held_blob(), now_local()))
     db().commit()
-    session["cart"] = {}
-    session["sets"] = {}
-    session["payments"] = []
-    session["disc"] = {}
+    empty_till()
     flash(f"Cart held: {label}.", "ok")
     return pos_redirect()
 
@@ -2910,12 +2977,12 @@ def pos_hold_resume(hid):
     if session.get("cart") or session.get("sets") or payment_lines():
         swapped = tr("Previous cart")
         db().execute("INSERT INTO held_carts (label, data, created_at) VALUES (?, ?, ?)",
-                     (swapped, json.dumps({"v": HELD_SCHEMA, "cart": session.get("cart", {}),
-                                           "sets": session.get("sets", {}), "payments": payment_lines(),
-                                           "disc": session.get("disc") or {}}),
-                      now_local()))
+                     (swapped, held_blob(), now_local()))
         db().commit()
-    session["payments"] = []
+    empty_till()
+    cust = data.get("customer") if isinstance(data.get("customer"), dict) else {}
+    save_customer(str(cust.get("phone") or ""), str(cust.get("note") or ""))
+    session["vat"] = data.get("vat") is True
     cart = {}
     cart_blob = data.get("cart") if isinstance(data.get("cart"), dict) else {}
     sets_blob = data.get("sets") if isinstance(data.get("sets"), dict) else {}
@@ -2995,6 +3062,8 @@ def note_of(pm, raw):
 
 
 AMOUNT_RE = re.compile(r"\d+(?:\.0{1,2})?\Z")
+MAX_AMOUNT = 9_999_999_999      # ten digits; a 12-13 digit barcode scanned into a money box is not money
+MAX_STOCK = 999_999
 
 
 def parse_amount(raw):
@@ -3006,7 +3075,12 @@ def parse_amount(raw):
     raw = raw.replace(",", "")
     if not AMOUNT_RE.match(raw):
         return None
-    return int(raw.split(".")[0])
+    amount = int(raw.split(".")[0])
+    return amount if amount <= MAX_AMOUNT else None
+
+
+def too_many_digits(raw):
+    return len(re.sub(r"\D", "", raw or "")) > len(str(MAX_AMOUNT))
 
 
 @app.route("/pos/pay", methods=["POST"])
@@ -3018,6 +3092,9 @@ def pos_pay():
         flash("Pick a valid payment method.", "error")
         return pos_redirect(True)
     amount = parse_amount(request.form.get("amount"))
+    if amount is None and too_many_digits(request.form.get("amount")):
+        flash("That amount is too large - was a barcode scanned into the box?", "error")
+        return pos_redirect(True)
     if amount is None or amount <= 0:
         flash("Payment amount must be greater than zero.", "error")
         return pos_redirect(True)
@@ -3121,6 +3198,8 @@ def pos_api_pay():
     if pm is None:
         return jsonify(ok=False, error="Pick a valid payment method.")
     amount = parse_amount(request.form.get("amount"))
+    if amount is None and too_many_digits(request.form.get("amount")):
+        return jsonify(ok=False, error="That amount is too large - was a barcode scanned into the box?")
     if amount is None or amount <= 0:
         return jsonify(ok=False, error="Payment amount must be greater than zero.")
     err = pay_note_error(pm, request.form.get("note"))
@@ -3182,10 +3261,30 @@ def sold_out_culprit(conn, need, entries, cart_sets):
     return "an item"
 
 
+def drop_gone_lines(entries, cart_sets):
+    """Names of cart lines whose product or set was deleted since it was rung up, taken off
+    the cart. Selling the rest without a word would hand their price back as change."""
+    names = []
+    for box, table, have in (("cart", "products", {p["id"] for p, _ in entries}),
+                             ("sets", "sets", {s["id"] for s, _ in cart_sets})):
+        lines = session.get(box) or {}
+        gone = [k for k in lines if to_int(k) not in have]
+        for k in gone:
+            row = db().execute(f"SELECT name FROM {ident(table)} WHERE id = ?", (to_int(k),)).fetchone()
+            names.append(row["name"] if row else f"#{k}")
+        if gone:
+            session[box] = {k: v for k, v in lines.items() if k not in gone}
+    return names
+
+
 @app.route("/pos/checkout", methods=["POST"])
 def pos_checkout():
     entries, goods_total = cart_entries()
     cart_sets, set_total = set_entries()
+    if (gone := drop_gone_lines(entries, cart_sets)):
+        flash("No longer in the inventory, so taken off the cart: " + ", ".join(gone)
+              + ". Check the total before you finish.", "error")
+        return pos_redirect(True)
     disc = cart_discounts(entries, cart_sets)
     goods_total = whole(goods_total + set_total) - disc_total(disc)
     pays = payment_lines()
@@ -3678,7 +3777,7 @@ MAX_WARRANTY_MONTHS = 120
 def months_of(raw):
     """'' -> None (inherit); '0'..'120' -> int; anything else -> None (callers check)."""
     raw = (raw or "").strip()
-    if not raw.isdigit():
+    if not raw.isdecimal():              # isdigit() also says yes to '²', which int() refuses
         return None
     n = int(raw)
     return n if 0 <= n <= MAX_WARRANTY_MONTHS else None
@@ -4168,6 +4267,10 @@ def pos_lend():
     """Hand the cart to a stall on loan: stock leaves now, no sale until it is paid off."""
     entries, _ = cart_entries()
     cart_sets, _ = set_entries()
+    if (gone := drop_gone_lines(entries, cart_sets)):
+        flash("No longer in the inventory, so taken off the cart: " + ", ".join(gone)
+              + ". Check the total before you finish.", "error")
+        return pos_redirect()
     if not entries and not cart_sets:
         flash("Cart is empty.", "error")
         return pos_redirect()

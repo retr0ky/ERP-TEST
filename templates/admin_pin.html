@@ -7,7 +7,7 @@
     <p class="lede">{{ _('This action needs a manager. The PIN unlocks edits, deletes, stock-outs, voids, refunds, sets and accounts on this till for {n} minutes.', n=admin_window // 60) }}</p>
 {{ csrf_field }}
     {% if pin_error %}<div class="flash error" role="alert">{{ pin_error | tr }}</div>{% endif %}
-    {% for key, value in form.items() %}{% if key not in ('csrf', 'admin_pin') %}
+    {% for key, value in form %}{% if key not in ('csrf', 'admin_pin') %}
     <input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
     <label>{{ _('PIN') }}
       <input type="password" name="admin_pin" id="admin_pin" autocomplete="off" autofocus

@@ -19,7 +19,7 @@
     <tbody>
     {% for ln in lines %}
       <tr class="{{ 'done' if not ln['left'] }}">
-        <td>{{ ln['name'] }}{% if ln['set_id'] %} <span class="badge">{{ _('set') }}</span>{% endif %}</td>
+        <td>{{ ln['name'] }}{% if ln['set_id'] %} <span class="badge">{{ _('set') }}</span>{% endif %}{% if ln['discount'] %}<div class="paynote">{{ _('Discount') }} −{{ ln['discount'] | money }}</div>{% endif %}</td>
         <td class="num">{{ ln['price'] | money }}</td>
         <td class="num">{{ ln['qty'] }}</td>
         <td class="num">{{ ln['returned'] or '—' }}</td>
@@ -28,7 +28,7 @@
           <div class="stepper">
             <button type="button" class="qbtn" data-step="-1" aria-label="{{ _('One fewer') }}: {{ ln['name'] }}">−</button>
             <input name="qty_{{ ln['id'] }}" type="number" min="0" max="{{ ln['left'] }}" inputmode="numeric"
-                   value="{{ picks.get(ln['id'], 0) }}" data-price="{{ ln['price'] | int }}" data-left="{{ ln['left'] }}"
+                   value="{{ picks.get(ln['id'], 0) }}" data-total="{{ ln['line_total'] | int }}" data-sold="{{ ln['qty'] }}" data-left="{{ ln['left'] }}"
                    aria-label="{{ ln['name'] }}: {{ _('return 0 to {n}', n=ln['left']) }}">
             <button type="button" class="qbtn" data-step="1" aria-label="{{ _('One more') }}: {{ ln['name'] }}">+</button>
           </div>
@@ -64,14 +64,14 @@
 (function () {
   const form = document.getElementById('refund-form');
   const out = document.getElementById('refund-amount');
-  const inputs = [...form.querySelectorAll('input[data-price]')];
+  const inputs = [...form.querySelectorAll('input[data-total]')];
   const GOODS = {{ goods | tojson }}, VAT = {{ vat | tojson }}, LEFT = {{ left | tojson }};
   const half = (n) => Math.floor(n + 0.5);
   function paint() {
     let sum = 0, all = true;
     inputs.forEach((i) => {
       const q = Math.max(0, Math.min(parseInt(i.value, 10) || 0, +i.dataset.left));
-      const base = q * +i.dataset.price;
+      const base = half(+i.dataset.total * q / +i.dataset.sold);       // after any discount, as the server counts it
       sum += base + (VAT && GOODS ? half(base * VAT / GOODS) : 0);
       if (q < +i.dataset.left) all = false;
     });

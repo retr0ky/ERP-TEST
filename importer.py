@@ -49,7 +49,8 @@ CONTAINS = [            # checked in this order: the first family that matches w
     ("name", ["нэр", "name", "бараа", "product", "item"]),
 ]
 ROW_NUMBER = {"", "№", "no", "nr", "дд", "д/д", "#", "n", "num", "number", "дугаар", "д"}
-TOTAL_WORDS = ("нийт", "бүгд", "total", "дүн", "итого", "всего", "grand")
+# whole words only: "Grandstream GXP1610" is a phone, not a grand total
+TOTAL_RE = re.compile(r"(нийт|бүгд|total|дүн|итого|всего|grand total)\b")
 CURRENCY_WORDS = ("₮", "төгрөг", "төг", "mnt", "tg", "₮.", "төгр")
 QTY_WORDS = ("ширхэг", "ширх", "ш.", "ш", "pcs", "pc", "шт", "ea")
 LABEL = {"cost": "Cost", "price": "Price", "qty": "Qty"}
@@ -314,6 +315,12 @@ def fold(v):
 
 
 # ------------------------------------------------------------------ deciding
+def other_code(row, product):
+    """True when the file and the shop give the same name different codes: two products
+    (an 8 GB and a 12 GB card, say), not one that changed its code."""
+    return any(row[f] and product.get(f) and fold(row[f]) != fold(product[f]) for f in ("sku", "barcode"))
+
+
 def plan(rows, header, mapping, existing, update_existing=True, qty_mode="set"):
     """What every data row would do.
 
@@ -321,14 +328,16 @@ def plan(rows, header, mapping, existing, update_existing=True, qty_mode="set"):
     Returns {'rows': [...], 'summary': {...}} - each row has 'line' (1-based, as in Excel), 'status'
     (new / update / same / skip / error / heading / blank) and a 'note', plus the clean values."""
     cols = {f: c for c, f in mapping.items() if f in FIELDS}
+    existing = sorted(existing, key=lambda p: not p.get("active", 1))      # a deleted twin never wins over a live product
     by_sku = {fold(p["sku"]): p for p in existing if p.get("sku")}
-    by_code = {fold(p["barcode"]): p for p in existing if p.get("barcode")}
-    by_name = {}
+    by_code, by_name = {}, {}
     for p in existing:
-        by_name.setdefault(fold(p["name"]), p)
+        if p.get("barcode"):
+            by_code.setdefault(fold(p["barcode"]), p)
+        by_name.setdefault(fold(p["name"]), []).append(p)
     head_fold = [fold(c) for c in (rows[header] if header < len(rows) else [])]
     heading = None
-    seen = {}
+    seen, taken = {}, {}
     out = []
 
     def get(row, field):
@@ -353,7 +362,8 @@ def plan(rows, header, mapping, existing, update_existing=True, qty_mode="set"):
 
         # a total line at the bottom: "Нийт" / "Total" and numbers, no code
         first_text = next((fold(c) for c in row if isinstance(c, str)), "")
-        if (first_text.startswith(TOTAL_WORDS) and not r["barcode"]
+        if (TOTAL_RE.match(first_text) and not r["barcode"]
+                and fold(r["sku"]) in ("", first_text)
                 and (not name or fold(name) == first_text)):
             out.append({"line": line, "status": "blank", "note": "Total line"})
             continue
@@ -389,7 +399,13 @@ def plan(rows, header, mapping, existing, update_existing=True, qty_mode="set"):
         seen[key] = line
 
         match = ((r["sku"] and by_sku.get(fold(r["sku"]))) or (r["barcode"] and by_code.get(fold(r["barcode"])))
-                 or by_name.get(fold(name)))
+                 or next((p for p in by_name.get(fold(name), []) if not other_code(r, p)), None))
+        if match and match["id"] in taken:
+            r.update(status="skip", note=f"Same product as line {taken[match['id']]}")
+            out.append(r)
+            continue
+        if match:
+            taken[match["id"]] = line
         if not match:
             r.update(status="new", note="Price is empty - it will be 0" if r["price"] is None and "price" in cols else "")
             out.append(r)

@@ -176,19 +176,57 @@ function countTo(el, from, to, dur) {
   })(t0);
 }
 
+/* One till request at a time. The cart lives in the session cookie, so every answer replaces
+   the whole cart: two requests in flight both start from the same old cart, and whichever
+   answers last wipes out what the other one added. */
+const till = { waiting: 0, cart: 0, tail: Promise.resolve() };
+function inTurn(job) {
+  till.waiting++;
+  const run = till.tail.then(job).finally(() => { till.waiting--; });
+  till.tail = run.catch(() => {});
+  return run;
+}
+// a request that never answers must not hold up the ones behind it
+const giveUp = () => (window.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(20000) } : {});
+
+/* Product taps that come in while a request is on its way travel together in the next one,
+   so ten quick taps cost two round trips, not ten. */
+let nextAdds = null;
+function addInTurn(url, pid, okMsg) {
+  if (nextAdds) { nextAdds.pids.push(pid); nextAdds.msg = okMsg; return nextAdds.done; }
+  const mine = nextAdds = { pids: [pid], msg: okMsg };
+  mine.done = cartJob(() => {
+    if (nextAdds === mine) nextAdds = null;
+    const body = new FormData();
+    mine.pids.forEach((id) => body.append('pid', id));
+    return paintCart({{ url_for('pos_add_many') | tojson }} + new URL(url, location.href).search, body, mine.msg);
+  });
+  return mine.done;
+}
+// while the cart is changing its total is not final: the payment buttons wait for it
+function cartJob(job) {
+  till.cart++;
+  document.documentElement.classList.add('cart-busy');
+  return inTurn(job).finally(() => {
+    if (--till.cart === 0) document.documentElement.classList.remove('cart-busy');
+  });
+}
+
 /* Cart actions post with X-FX and get the cart partial back. Rows that are new "print in",
    rows whose quantity changed pulse, and the total counts to its new value. */
-let fxSeq = 0;
-async function erpFx(url, body, okMsg) {
-  const mine = ++fxSeq;
+function erpFx(url, body, okMsg) {
+  const add = new URL(url, location.href).pathname.match(/^\/pos\/add\/(\d+)$/);
+  if (add) return addInTurn(url, add[1], okMsg);
+  nextAdds = null;            // taps after this one must not jump ahead of it
+  return cartJob(() => paintCart(url, body, okMsg));
+}
+async function paintCart(url, body, okMsg) {
   let r, html;
   try {
     r = await fetch(url, { method: 'POST', body: body || new FormData(),
-                           headers: { 'X-FX': '1', 'X-CSRF-Token': CSRF } });
+                           headers: { 'X-FX': '1', 'X-CSRF-Token': CSRF }, ...giveUp() });
     html = await r.text();
   } catch (err) { ERP.toast(T.offline, true); return null; }
-  // Fast cashiers answer out of order. Only the newest response may paint the cart.
-  if (mine !== fxSeq) return r;
   const old = document.getElementById('cart-panel');
   const fresh = /^<div id="cart-panel"/.test(html.trim());
   if (r.ok && fresh && old) {
@@ -197,8 +235,11 @@ async function erpFx(url, body, okMsg) {
     old.querySelectorAll('.line[data-key]').forEach((l) => { before[l.dataset.key] = [l.dataset.qty, lineTotal(l), !!l.querySelector('.l-total s')]; });
     const oldTotal = parseMoney((old.querySelector('#cart-total') || {}).textContent);
     const hadBar = !!old.querySelector('.mbar');
+    const paying = !!(old.querySelector('#pay-modal') || {}).checked;
     old.outerHTML = html;
     const now = document.getElementById('cart-panel');
+    // opened while an item was still on its way: stay open, now with the right total
+    if (paying && now.querySelector('#pay-modal')) now.querySelector('#pay-modal').checked = true;
     now.querySelectorAll('.line[data-key]').forEach((l) => {
       const was = before[l.dataset.key];
       if (!was) l.classList.add('is-new');
@@ -237,6 +278,21 @@ document.addEventListener('submit', function (e) {
   f.classList.add('busy');
   erpFx(f.action, new FormData(f), msg).then(function () { f.classList.remove('busy'); });
 });
+
+/* Finishing a sale or a loan waits for whatever is still on its way, then sends the form as it is now. */
+document.addEventListener('submit', function (e) {
+  const id = e.target.id;
+  if ((id !== 'cust-form' && id !== 'lend-form') || !till.waiting) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (till.finishing) return;
+  till.finishing = true;
+  till.tail.then(() => {
+    till.finishing = false;
+    const f = document.getElementById(id);
+    if (f) f.requestSubmit();
+  });
+}, true);
 
 /* ---- Catalogue ----
    Landing: category cards only. A card (or chip) opens that shelf; typing or scanning
@@ -639,8 +695,7 @@ function initPay() {
     busy = true; form.classList.add('busy');
     let d = null;
     try {
-      const r = await fetch(url, { method: 'POST', body, headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
-      d = await r.json();
+      d = await inTurn(async () => (await fetch(url, { method: 'POST', body, headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF }, ...giveUp() })).json());
     } catch (err) { fail(T.unreachable); }
     busy = false; form.classList.remove('busy');
     if (!d) return null;
@@ -672,6 +727,7 @@ function initPay() {
 
   /* Pay with a method: whatever is typed, or the rest when the box is empty. */
   function pay(btn, cash) {
+    if (till.cart) return;             // an item is still on its way into the cart
     if (btn.dataset.note && !String(noteInput.value).trim()) { openNote(btn); return; }
     const body = new FormData();
     body.append('method', btn.value);
@@ -713,8 +769,8 @@ function initPay() {
     vatForm.classList.toggle('on', VAT);
     draw();
     try {
-      const r = await fetch(vatForm.action, { method: 'POST', body: new FormData(vatForm), headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
-      const d = await r.json();
+      const body = new FormData(vatForm);
+      const d = await inTurn(async () => (await fetch(vatForm.action, { method: 'POST', body, headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF }, ...giveUp() })).json());
       if (!d.ok) { fail(d.error || T.wrong); return; }
       PAYS = d.lines.map((l) => ({ method: l.method, amount: l.amount, note: l.note || '' }));
       paintLines(d.lines);
@@ -730,9 +786,11 @@ function initPay() {
       clearTimeout(custTimer);
       custTimer = setTimeout(() => {
         const body = new URLSearchParams({ customer_phone: custPhone.value, customer_note: custNote.value });
-        fetch("{{ url_for('pos_customer') }}?open=1", { method: 'POST', body, headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } }).catch(() => {});
+        inTurn(() => fetch("{{ url_for('pos_customer') }}?open=1", { method: 'POST', body, headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF }, ...giveUp() })).catch(() => {});
       }, 500);
     };
+    // the sale form carries both fields itself; a late save would bring the sold cart back
+    document.getElementById('cust-form').addEventListener('submit', () => clearTimeout(custTimer));
     custPhone.addEventListener('input', pushCustomer);
     custNote.addEventListener('input', pushCustomer);
     custPhone.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });

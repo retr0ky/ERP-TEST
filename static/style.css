@@ -538,6 +538,7 @@ td.nowrap, .nowrap { white-space: nowrap; }
 .tile::after { content: ""; position: absolute; inset: 0; background: var(--accent); opacity: 0; pointer-events: none; }
 .tile.is-added::after { animation: added .6s var(--ease) both; }
 form.busy .tile { cursor: progress; }
+.cart-busy .ps-method, .cart-busy .ps-q { opacity: .5; pointer-events: none; }
 .tiles.is-loading { opacity: .55; transition: opacity .15s; }
 .tiles .tile-in { animation: tile-in .28s var(--ease-out) both; }
 .grid-more { margin-top: 1rem; color: var(--ink-2); font-size: var(--t-sm); }

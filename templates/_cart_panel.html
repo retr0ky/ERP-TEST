@@ -55,7 +55,7 @@
               <span class="qtybox">
                 <form method="post" action="{{ url_for('pos_dec_set', sid=s['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn" aria-label="{{ _('One fewer') }}: {{ s['name'] }}" title="{{ _('One fewer') }}">−</button></form>
                 <span class="qn">{{ qty }}</span>
-                <form method="post" action="{{ url_for('pos_add_set_items', sid=s['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn" aria-label="{{ _('One more') }}: {{ s['name'] }}" title="{{ _('One more') }}">+</button></form>
+                <form method="post" action="{{ url_for('pos_add_set', sid=s['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn" aria-label="{{ _('One more') }}: {{ s['name'] }}" title="{{ _('One more') }}">+</button></form>
                 <form method="post" action="{{ url_for('pos_remove_set', sid=s['id'], q=q or None, cat=cat or None) }}" class="fx">{{ csrf_field }}<button class="qbtn x" aria-label="{{ _('Remove') }}: {{ s['name'] }}" title="{{ _('Remove') }}">✕</button></form>
               </span>
             </div>

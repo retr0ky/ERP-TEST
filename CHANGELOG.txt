@@ -1,5 +1,29 @@
 ERP CHANGELOG (single file from 2026-11-24 onward)
 
+==== 2026-12-24: Till and stock fixes from a full review ====
+- Till: products tapped quickly could vanish from the cart. The cart lives in the session cookie, so two
+  requests in flight overwrote each other (6 quick taps at 300 ms left 2-3 items). Requests now go one at a
+  time, and taps made while one is on its way travel together. Payment buttons wait until the cart is settled;
+  opening Take payment while an item is arriving no longer snaps shut.
+- Refund page: with a discounted line, the amount on screen was the undiscounted one (100,000 shown, 80,000
+  recorded). It now matches, and the line shows its discount.
+- Hold / Clear: the customer's phone, note and VAT stayed on the till and went onto the next customer's sale.
+  They are now held and resumed with the cart.
+- Editing a product: saving put the stock back to what it was when the form was opened, undoing sales made
+  since. The form now applies only what was changed (10 -> 12 = +2). Reorder level 0 no longer turns into 5.
+- A product deleted while it sat in a cart was dropped silently and its price came back as change. Checkout
+  and Lend now stop once and name it.
+- Purge: refused while the product is out on an open loan (returned goods could not go back on the shelf);
+  no longer blocked for good by a deleted set that never sold.
+- Changing a set's parts no longer changes old sales: refunds, loan returns and warranty cards keep the parts
+  that were really sold (they move to a hidden copy of the set).
+- Manager PIN prompt: saving a set through it kept only the first part. All parts are kept now.
+- Import: same name + different code = two products (one used to overwrite the other); a live product wins
+  over a deleted one with the same name; "Grandstream ..." is no longer taken for a "grand total" line.
+- A barcode scanned into an amount or quantity box is refused. Odd input no longer gives a crash page.
+- Stock log search ignores case in Cyrillic. A tap after logging out says so instead of doing nothing.
+- No schema change. New: tests/test_till_safety.py, tests/e2e/fast_taps.py (real browser, optional).
+
 ==== 2026-12-05: Clearer Excel import screen ====
 - After choosing a file: the result comes first ("4 new products - 1 row with problems is left out")
   with the Import button beside it, instead of a bar stuck over the list.

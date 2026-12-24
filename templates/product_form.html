@@ -35,7 +35,8 @@
   <label>{{ _('Cost') }} ({{ CURRENCY }})<input name="cost" type="number" step="1" min="0" inputmode="numeric" value="{{ (p['cost'] or 0) | int }}"></label>
   <label>{{ _('Price') }} ({{ CURRENCY }})<input name="price" type="number" step="1" min="0" inputmode="numeric" value="{{ (p['price'] or 0) | int }}"></label>
   <label>{{ _('In stock') }}<input name="qty" type="number" min="0" inputmode="numeric" value="{{ p['qty'] or 0 }}"></label>
-  <label>{{ _('Reorder at') }}<input name="low_stock_at" type="number" min="0" inputmode="numeric" value="{{ p['low_stock_at'] or 5 }}"><span class="hint">{{ _('Shows as low stock at or below this') }}</span></label>
+  {% if pid %}<input type="hidden" name="qty_was" value="{{ p['qty_was'] if 'qty_was' in p else p['qty'] or 0 }}">{% endif %}
+  <label>{{ _('Reorder at') }}<input name="low_stock_at" type="number" min="0" inputmode="numeric" value="{{ p['low_stock_at'] if 'low_stock_at' in p and p['low_stock_at'] not in (none, '') else 5 }}"><span class="hint">{{ _('Shows as low stock at or below this') }}</span></label>
   <label>{{ _('Warranty (months)') }}<input name="warranty_months" type="number" min="0" max="120" inputmode="numeric" value="{{ p['warranty_months'] if p and p['warranty_months'] is not none else '' }}" placeholder="{{ _('From category') }}"><span class="hint">{{ _("Empty uses the category's warranty") }}</span></label>
   <label class="wide">{{ _('Specifications') }}<textarea name="specifications" rows="3">{{ p['specifications'] or '' }}</textarea></label>
   <div class="actions">

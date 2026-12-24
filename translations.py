@@ -50,6 +50,13 @@ MN = {
     "Wrong PIN.": "ПИН буруу.",
     "Admin PIN required for this action.": "Энэ үйлдэлд админы ПИН хэрэгтэй.",
     "Session expired - reload the page and try again.": "Хугацаа дууссан - хуудсаа дахин ачаалаад оролдоно уу.",
+    "You are logged out - reload the page and log in again.": "Та системээс гарсан байна - хуудсаа дахин ачаалаад нэвтэрнэ үү.",
+    "That quantity is too large - was a barcode scanned into the box?": "Тоо хэт их байна - баркод уншуулчихсан юм биш үү?",
+    "That amount is too large - was a barcode scanned into the box?": "Дүн хэт их байна - баркод уншуулчихсан юм биш үү?",
+    "That category or supplier was deleted meanwhile - pick another one.":
+        "Энэ ангилал эсвэл нийлүүлэгч дөнгөж устгагдсан байна - өөрийг сонгоно уу.",
+    "Cannot delete permanently - it was sold as part of a set, and refunds and warranty cards still need it. It stays hidden here.":
+        "Бүрмөсөн устгах боломжгүй - багцын хамт зарагдсан тул буцаалт, баталгааны хуудсанд хэрэгтэй. Энд нуугдсан хэвээр үлдэнэ.",
 
     # --- sell page
     "Search or scan a product": "Бараа хайх эсвэл баркод уншуулах",
@@ -721,6 +728,9 @@ MN_PATTERNS = {
     "Cannot remove {n} - only {stock} in stock.": "{n}-г хасах боломжгүй - {stock} л үлдэгдэлтэй.",
     "Cannot delete permanently - it is a component of: {list}. Edit those sets first.":
         "Бүрмөсөн устгах боломжгүй - дараах багцад орсон: {list}. Эхлээд багцаа засна уу.",
+    "Cannot delete permanently - it is still out on loan: {list}.": "Бүрмөсөн устгах боломжгүй - зээлээр гарсан хэвээр байна: {list}.",
+    "No longer in the inventory, so taken off the cart: {list}. Check the total before you finish.":
+        "Агуулахаас устгагдсан тул сагснаас хаслаа: {list}. Дуусгахын өмнө нийт дүнгээ шалгаарай.",
     "Set {name} created.": "{name} багц үүслээ.",
     "Set {name} updated.": "{name} багц шинэчлэгдлээ.",
     "Account {name} created as {role}.": "{name} хэрэглэгч {role} эрхтэй үүслээ.",
