@@ -2841,12 +2841,17 @@ def pos_add_set(sid):
 
 @app.route("/pos/add/set/<int:sid>/items", methods=["POST"])
 def pos_add_set_items(sid):
-    """Load a set's component products into the cart (not a single "set" line)."""
+    """Load a set's component products into the cart (not a single "set" line).
+
+    A set with its own price goes in as one line: its parts would ring up at their
+    separate prices, not the price on the tile."""
     conn = db()
     s = conn.execute("SELECT * FROM sets WHERE id = ? AND active = 1", (sid,)).fetchone()
     if s is None:
         flash("Set not found.", "error")
         return pos_redirect()
+    if s["price"] is not None:
+        return pos_add_set(sid)
     missing = missing_set_components(conn, sid)
     if missing:
         flash(f"{s['name']} cannot be added - component missing: {', '.join(missing)}.", "error")
