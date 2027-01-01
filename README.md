@@ -7,9 +7,11 @@ POS front end fits together: `docs/REDESIGN.md`.
 ## Run locally
 
 ```bash
-cd ~/Desktop/ERP-v2
-pip install -r requirements.txt
-python3 app.py                # http://127.0.0.1:5000
+git clone https://github.com/retr0ky/ERP-TEST.git
+cd ERP-TEST
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python app.py       # http://127.0.0.1:5000
 ```
 
 The first boot creates one **admin** account. Its password comes from

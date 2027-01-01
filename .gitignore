@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 erp.db
 *.db
+backups/
 .env
 .env.*
 !.env.example
