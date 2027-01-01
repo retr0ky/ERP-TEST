@@ -6,6 +6,22 @@ plain, the way a shop would say it.
 """
 
 MN = {
+    # --- trial
+    "Unlock": "Түгжээ тайлах",
+    "The trial has ended": "Туршилтын хугацаа дууслаа",
+    "Your products, sales and settings are all still here. To go on, enter the unlock password - the person who set this up for you has it.":
+        "Бараа, борлуулалт, тохиргоо бүгд хэвээрээ байгаа. Үргэлжлүүлэхийн тулд түгжээ тайлах нууц үгээ оруулна уу. Нууц үгийг танд програмыг суулгаж өгсөн хүнээс аваарай.",
+    "Trial: last day": "Туршилт: сүүлийн өдөр",
+    "Trial: 1 day left": "Туршилт: 1 хоног үлдлээ",
+    "Unlock password": "Түгжээ тайлах нууц үг",
+    "Unlocked. There is no time limit any more.": "Түгжээ тайлагдлаа. Одоо хугацааны хязгааргүй.",
+    "Wrong password.": "Нууц үг буруу байна.",
+    "The trial has ended - reload the page to unlock the program.": "Туршилтын хугацаа дууссан. Хуудсаа дахин ачаалж түгжээг тайлна уу.",
+    # --- errors
+    "That page or record was not found.": "Ийм хуудас эсвэл бичлэг олдсонгүй.",
+    "The server had a problem. Check whether your last step was saved, then try again.":
+        "Серверт алдаа гарлаа. Сүүлийн үйлдэл хадгалагдсан эсэхийг шалгаад дахин оролдоно уу.",
+    "Show more": "Цааш үзэх",
     # --- menu, header, themes
     "ERP - point of sale": "ERP - касс",
     "Sell": "Борлуулах",
@@ -618,6 +634,10 @@ MN = {
 }
 
 MN_PATTERNS = {
+    "Trial: {n} days left": "Туршилт: {n} хоног үлдлээ",
+    "Everything works until the end of {day}. If you have the unlock password, enter it to remove the limit.":
+        "{day}-ны өдрийг дуустал бүх зүйл ажиллана. Түгжээ тайлах нууц үг байгаа бол оруулж хязгаарыг арилгана уу.",
+    "Too many wrong passwords. Try again in {n}s.": "Хэт олон удаа буруу оруулсан. {n} секундийн дараа дахин оролдоно уу.",
     "{n} new products": "{n} шинэ бараа",
     "{n} updated": "{n} шинэчлэгдэнэ",
     "{n} rows with problems are left out.": "{n} асуудалтай мөр орохгүй.",

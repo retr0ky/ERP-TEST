@@ -168,6 +168,10 @@ main.pos-main { max-width: none; padding: 0; }
            font-size: var(--t-sm); }
 .userbox .who, .drawer-foot .who { color: var(--ink-2); white-space: nowrap; }
 .userbox .who b, .drawer-foot .who b { color: var(--ink); font-weight: 600; }
+.trial-chip { padding: .25rem .625rem; border: 1px solid var(--rule); border-radius: 999px; color: var(--ink-2);
+              font-size: var(--t-xs); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.trial-chip:hover { color: var(--ink); border-color: var(--rule-strong); }
+.trial-chip.soon { background: var(--warn-bg); border-color: transparent; color: var(--warn); }
 .logout { color: var(--ink-2); text-decoration: none; white-space: nowrap; font-size: var(--t-sm); }
 .logout:hover { color: var(--danger); }
 
@@ -379,6 +383,7 @@ td.nowrap, .nowrap { white-space: nowrap; }
 }
 .empty p { margin: 0 0 1rem; }
 .empty p:last-child { margin: 0; }
+.inv-more { margin: 1rem 0 0; text-align: center; }
 .foot-note { margin-top: .75rem; color: var(--ink-2); font-size: var(--t-sm); }
 
 .pager { display: flex; align-items: center; gap: .5rem; margin-top: 1rem; }
@@ -417,6 +422,7 @@ td.nowrap, .nowrap { white-space: nowrap; }
 .auth-card form, form.auth-card { display: grid; gap: .75rem; }
 .auth-card label { display: grid; gap: .375rem; font-size: var(--t-sm); font-weight: 550; }
 .auth-card .btn { width: 100%; margin-top: .5rem; }
+.unlock-out { margin-top: 1.25rem; text-align: center; font-size: var(--t-sm); color: var(--ink-2); }
 
 /* ==========================================================================
    POS

@@ -248,7 +248,15 @@ post(c, f"/inventory/{p1}/delete")
 post(c, f"/inventory/{p1}/purge")
 chk(q1("SELECT product_id FROM sale_items WHERE id=?", (item,))[0] is None,
     "purge: past sale lines keep their name, product_id becomes NULL (foreign keys on)")
-chk(A.connect().execute("PRAGMA foreign_keys").fetchone()[0] == 1, "connections enable foreign keys")
+_fk = A.connect()                     # switched on by the first write, even after plain reads
+_fk.execute("SELECT 1 FROM products").fetchone()
+try:
+    _fk.execute("INSERT INTO sale_items (sale_id, name, price, qty, line_total) VALUES (987654, 'x', 1, 1, 1)")
+    refused = False
+except sqlite3.IntegrityError:
+    refused = True
+_fk.rollback()
+chk(refused and _fk.execute("PRAGMA foreign_keys").fetchone()[0] == 1, "every write runs with foreign keys on")
 
 
 # ------------------------------------------------------------ shop-local time, debug off

@@ -16,6 +16,20 @@ The first boot creates one **admin** account. Its password comes from
 `ERP_ADMIN_PASSWORD`, else the legacy `ERP_PASSWORD`, else a generated one that is
 printed once in the log. Log in, then add cashiers under **Accounts**.
 
+## Trial
+
+A **new** shop (an empty database) works for 14 days, then shows only the unlock page until the
+master password is typed in. Nothing is deleted, and it never locks in the middle of a day. The
+days left are shown at the top of every page; clicking them lets you unlock early. Any logged-in
+user can type the password, and one unlock covers every device of that shop.
+
+- The date is in the shop's own database: `meta.trial_until` (`2027-01-15`, or `unlocked`). A shop
+  that was running before trials existed has no such row and is never locked.
+- To give someone more time, change that row: `UPDATE meta SET value = '2027-02-01' WHERE key = 'trial_until'`.
+- The master password is the same for every shop, and only its hash is in the code (`MASTER_HASH` in
+  `app.py`, with the command that makes a new one). `TRIAL_DAYS` is next to it.
+- Moving a shop to another database with `sync_to_turso.py` starts a new trial there: unlock it again.
+
 ## Accounts and roles
 
 | | admin | cashier |
@@ -62,8 +76,7 @@ PIN so the cashier's PIN is not also the admin's password.
   recorded but the shop pays them.
 - **Every stock change is logged**: sales, voids, stock in/out, opening stock of a new
   product, and quantities typed on the edit form.
-- Amounts are stored as REAL, rounded to 2 decimals on input, and printed without pointless
-  decimals: `1,900,000₮`. The currency symbol is `CURRENCY` at the top of `app.py`.
+- Amounts are whole tögrög (INTEGER columns), printed like `1,900,000₮`. The currency symbol is `CURRENCY` at the top of `app.py`.
 - Timestamps are shop-local (`ERP_TZ`, default `Asia/Ulaanbaatar`), not the server's clock.
   Vercel and Turso run on UTC. Rows written before this change keep whatever zone they had.
 - Purging a product keeps its past sale lines (`product_id` becomes NULL, the name stays).
@@ -90,9 +103,9 @@ Project Settings → Environment Variables.
 
 | var | what it does |
 | --- | --- |
-| `TURSO_URL` / `TURSO_TOKEN` | use the hosted libsql database instead of `erp.db` |
-| `ERP_SECRET_KEY` | signs session cookies. **Required** on Vercel, or every cold start logs everyone out |
-| `ERP_PUBLIC=1` | secure cookies, debug forced off. Refuses to boot without `ERP_SECRET_KEY` |
+| `TURSO_URL` / `TURSO_TOKEN` | use the hosted libsql database instead of `erp.db`. **Required** on Vercel, which keeps no files |
+| `ERP_SECRET_KEY` | signs session cookies. Optional: without it one is made and kept in the database |
+| `ERP_PUBLIC=1` | secure cookies, debug forced off. Always on when running on Vercel |
 | `ERP_ADMIN_USER` / `ERP_ADMIN_PASSWORD` | the first-run admin account |
 | `ERP_MANAGER_PIN` | the manager PIN (falls back to `ERP_ADMIN_PASSWORD`) |
 | `ERP_ADMIN_WINDOW` | seconds a PIN unlock lasts (default 900) |
@@ -105,6 +118,10 @@ Project Settings → Environment Variables.
 | `ERP_SALES_PAGE` | sales per page (default 100) |
 
 ## Hosting (Vercel + Turso)
+
+For a new shop: make a Turso database, import the repo in Vercel, set `TURSO_URL`, `TURSO_TOKEN`,
+`ERP_ADMIN_PASSWORD` and `ERP_MANAGER_PIN`, deploy. The trial starts on the first visit. Every shop
+needs its **own** database; two sites on one database are one shop.
 
 `vercel.json` routes everything to `api/index.py` (`from app import app`). Push to GitHub and
 Vercel redeploys. The schema migrates itself on the first request after a deploy (the
@@ -127,7 +144,7 @@ python3 tests/test_fixes.py   # or one suite at a time
 `tests/e2e/` has an optional headless-browser run of a whole sale (see its README).
 
 Each suite works on its own throwaway database file (`tests/*.db`, gitignored). None of them
-touches the real `erp.db` or Turso.
+touches the real `erp.db` or Turso. `tests/shopdata.py` makes the small sample shop some of them use.
 
 ## Files
 

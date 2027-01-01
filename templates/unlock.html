@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ _('Unlock') }}{% endblock %}
+{% block content %}
+<div class="auth">
+  <div class="auth-card">
+    {% if left < 0 %}
+    <h1>{{ _('The trial has ended') }}</h1>
+    <p class="lede">{{ _('Your products, sales and settings are all still here. To go on, enter the unlock password - the person who set this up for you has it.') }}</p>
+    {% else %}
+    <h1>{{ _('Trial: last day') if left == 0 else _('Trial: 1 day left') if left == 1 else _('Trial: {n} days left', n=left) }}</h1>
+    <p class="lede">{{ _('Everything works until the end of {day}. If you have the unlock password, enter it to remove the limit.', day=until) }}</p>
+    {% endif %}
+    <form method="post" class="panel">
+{{ csrf_field }}
+      <label>{{ _('Unlock password') }}
+        <input name="master" type="password" autocomplete="off" autofocus required maxlength="200">
+      </label>
+      <button class="btn big">{{ _('Unlock') }}</button>
+    </form>
+    {% if left < 0 %}
+    <p class="langs login-langs">
+      <a href="{{ url_for('set_lang', code='mn', next=url_for('unlock')) }}" class="{{ 'on' if LANG == 'mn' }}" lang="mn">Монгол</a>
+      <a href="{{ url_for('set_lang', code='en', next=url_for('unlock')) }}" class="{{ 'on' if LANG == 'en' }}" lang="en">English</a>
+    </p>
+    <p class="unlock-out"><a href="{{ url_for('logout') }}">{{ _('Log out') }}</a></p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -208,7 +208,7 @@
             <input name="customer_note" id="cust-note" type="text" autocomplete="off"
                    maxlength="300" placeholder="{{ _('Note (optional)') }}" aria-label="{{ _('Note') }}" value="{{ customer.note or '' }}">
           </div>
-          <button class="btn big ps-complete" id="complete-btn" {% if balance > 0 or not pays %}disabled{% endif %}>
+          <button class="btn big ps-complete" id="complete-btn" {% if balance > 0 or (not pays and total > 0) %}disabled{% endif %}>
             {{ _('Complete sale') }} <kbd aria-hidden="true">↵</kbd></button>
         </form>
       </footer>

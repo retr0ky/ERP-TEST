@@ -656,7 +656,8 @@ function initPay() {
     amount.placeholder = t.balance > 0 ? group(String(t.balance)) : '';
     paintQuick(t.balance);
     methods.forEach((b) => { b.disabled = t.balance <= 0 && typed === null; });
-    const done = PAYS.length && t.balance <= 0 && !missingNote();
+    // a cart worth 0 (everything given away) has nothing to pay
+    const done = (PAYS.length || t.total <= 0) && t.balance <= 0 && !missingNote();
     if (completeBtn) completeBtn.disabled = !done;
     form.classList.toggle('is-paid', t.balance <= 0 && PAYS.length > 0);
   }

@@ -1,5 +1,24 @@
 ERP CHANGELOG (single file from 2026-11-24 onward)
 
+==== 2027-01-01: 14-day trial, fixes from a second review, faster pages ====
+- Trial: a new shop works for 14 days, then asks for the master password (README, "Trial"). Shops that
+  already exist are not affected.
+- Till: an item tapped just before typing a search could vanish from the cart. Every request sent the cart
+  cookie back, so a late search answer restored the cart from before the tap. Only real changes send it now.
+- A sale worth 0 (everything given away) can be completed, without a payment line.
+- Void after returning a free item put its stock back twice.
+- Copying a shop to Turso with sync_to_turso.py lost the names of its settings (shop name, warranty text).
+- Error pages are in the shop's language with a way back. Absurd numbers in an address or a box no longer
+  crash; a barcode scanned into a set part's quantity is refused.
+- Logging in after being logged out in the middle of a checkout no longer ends on an error page.
+- First deploy: ERP_SECRET_KEY is optional, spaces around TURSO_URL / TURSO_TOKEN are ignored, a missing
+  TURSO_URL on Vercel is named in the log, library versions are pinned. Imports over 4 MB are refused with a
+  clear message there (Vercel itself stops at 4.5 MB).
+- Speed: the stock list comes 200 rows at a time (10,000 products were 9 MB in one page, more than Vercel
+  sends); stock changes and imports take a few trips to the database instead of some per product; styles and
+  fonts are kept by the browser; menu pages are fetched while the pointer rests on the link.
+- No schema change. New: tests/test_trial.py, tests/test_handover.py, tests/shopdata.py.
+
 ==== 2026-12-24: Till and stock fixes from a full review ====
 - Till: products tapped quickly could vanish from the cart. The cart lives in the session cookie, so two
   requests in flight overwrote each other (6 quick taps at 300 ms left 2-3 items). Requests now go one at a

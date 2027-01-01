@@ -80,7 +80,8 @@
       </tbody>
     </table>
     </div>
-    <p class="foot-note" id="inv-note"{% if not products %} hidden{% endif %}>{{ _('{n} product(s)', n=products | length) }}{% if low_count %}{{ _(' - {n} at or under reorder level', n=low_count) }}{% endif %}.</p>
+    <p class="inv-more"><button type="button" class="btn ghost" id="inv-more"{% if products | length >= count %} hidden{% endif %}>{{ _('Show more') }}</button></p>
+    <p class="foot-note" id="inv-note"{% if not products %} hidden{% endif %}>{{ _('{n} product(s)', n=count) }}{% if low_count %}{{ _(' - {n} at or under reorder level', n=low_count) }}{% endif %}.</p>
     <div class="empty" id="inv-empty-box"{% if products %} hidden{% endif %}>
       <p id="inv-empty">{% if q or cat_id is not none or low in ('1','on','yes') %}{{ _('No products match these filters.') }}{% else %}{{ _('No products yet - add your first one.') }}{% endif %}</p>
       <p><a class="btn" id="inv-add" href="{{ url_for('product_new') }}">{{ _('Add product') }}</a></p>
@@ -254,7 +255,8 @@
   const api = {{ url_for('inventory_search') | tojson }};
   const sort = {{ sort | tojson }}, sdir = {{ sdir | tojson }};
   const CSRF = {{ csrf_token | tojson }};
-  let timer = null, seq = 0, last = null;
+  let timer = null, seq = 0, last = null, shown = {{ products | length if tab == 'products' else 0 }}, loading = false;
+  const more = document.getElementById('inv-more');
   const msort = form && form.querySelector('.msort');
   if (msort) msort.addEventListener('change', () => {
     const p = query(), [k, d] = msort.value.split(':');
@@ -289,6 +291,8 @@
       if (mine !== seq) return;
       last = qs;
       body.innerHTML = data.rows;
+      shown = data.shown;
+      more.hidden = !data.more;
       table.hidden = !data.count;
       note.hidden = !data.count;
       note.textContent = data.note + '.';
@@ -298,6 +302,29 @@
     } catch (err) { /* leave whatever is on screen */ }
     finally { if (mine === seq) body.style.opacity = ''; }
   }
+
+  /* The list comes 200 rows at a time. The next piece loads by itself shortly before the end
+     scrolls into view; the button is there for the keyboard and for when that fails. */
+  async function loadMore() {
+    if (loading || more.hidden) return;
+    loading = true; more.disabled = true;
+    const mine = seq, p = query();
+    p.set('offset', shown);
+    try {
+      const r = await fetch(api + '?' + p, { headers: { 'X-Requested-With': 'xhr', 'X-CSRF-Token': CSRF } });
+      const data = r.ok ? await r.json() : null;
+      // a filter was typed meanwhile: that answer owns the table now
+      if (data && mine === seq) {
+        body.insertAdjacentHTML('beforeend', data.rows);
+        shown = data.shown;
+        more.hidden = !data.more;
+      }
+    } catch (err) { /* the button stays, press it again */ }
+    finally { loading = false; more.disabled = false; }
+  }
+  more.addEventListener('click', loadMore);
+  if (window.IntersectionObserver)
+    new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) loadMore(); }, { rootMargin: '900px' }).observe(more);
 
   body.style.transition = 'opacity .15s';
   form.addEventListener('submit', function (e) { e.preventDefault(); clearTimeout(timer); run(); });

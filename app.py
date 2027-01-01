@@ -5,6 +5,7 @@ Two roles:
   cashier - sell, restock (stock in), add fresh products, view inventory and sales
 Run:  python3 app.py          -> http://127.0.0.1:5000
 """
+import hashlib
 import hmac
 import json
 import math
@@ -13,11 +14,13 @@ import re
 import secrets
 import sqlite3
 import time
+from datetime import date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
-from datetime import datetime
 
 from flask import Flask, abort, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
 from flask import flash as flask_flash
+from werkzeug.local import LocalProxy
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from translations import MN, MN_PATTERNS
@@ -44,8 +47,13 @@ def load_dotenv():
 load_dotenv()
 DB_PATH = Path(os.environ.get("ERP_DB") or (BASE / "erp.db"))
 # Turso/libsql takes over as soon as TURSO_URL is set (alias: TURSO_DATABASE_URL).
-TURSO_URL = os.environ.get("TURSO_URL") or os.environ.get("TURSO_DATABASE_URL") or ""
-TURSO_TOKEN = os.environ.get("TURSO_TOKEN") or os.environ.get("TURSO_AUTH_TOKEN") or ""
+# strip(): a space or line break pasted along with the value is easy to miss in a web form.
+TURSO_URL = (os.environ.get("TURSO_URL") or os.environ.get("TURSO_DATABASE_URL") or "").strip()
+TURSO_TOKEN = (os.environ.get("TURSO_TOKEN") or os.environ.get("TURSO_AUTH_TOKEN") or "").strip()
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+if ON_VERCEL and not TURSO_URL:
+    raise RuntimeError("TURSO_URL is not set. Vercel keeps no files, so the shop needs a Turso database: "
+                       "add TURSO_URL and TURSO_TOKEN under Settings - Environment Variables, then redeploy.")
 CURRENCY = "₮"
 VAT_PERCENT = 10.0
 
@@ -63,7 +71,6 @@ def now_local():
 
     SQLite's datetime('now','localtime') means the *server's* zone - UTC on Vercel and
     Turso - so every timestamp is written from here instead (ERP_TZ, default Ulaanbaatar)."""
-    from datetime import datetime
     return datetime.now(SHOP_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -80,16 +87,14 @@ def money(value):
 
 
 
-PUBLIC = os.environ.get("ERP_PUBLIC") == "1"
+PUBLIC = os.environ.get("ERP_PUBLIC") == "1" or ON_VERCEL
 # Off unless asked for: the Werkzeug debugger is a remote Python console for anyone who
 # can reach the port (ERP_HOST=0.0.0.0 on a shop network, for one).
 DEBUG_MODE = os.environ.get("ERP_DEBUG") == "1" and not PUBLIC
 PASSWORD = os.environ.get("ERP_PASSWORD") or ""
 
 app = Flask(__name__)
-if PUBLIC and not os.environ.get("ERP_SECRET_KEY"):
-    raise RuntimeError("ERP_PUBLIC=1 needs ERP_SECRET_KEY (stable sessions across restarts).")
-app.secret_key = os.environ.get("ERP_SECRET_KEY") or secrets.token_hex(32)
+app.secret_key = os.environ.get("ERP_SECRET_KEY") or None     # None: see stored_secret_key()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   SESSION_COOKIE_SECURE=PUBLIC)
 
@@ -127,6 +132,7 @@ def _compile_patterns(table):
 MN_RX = _compile_patterns(MN_PATTERNS)
 
 
+@lru_cache(maxsize=4096)
 def to_mn(text):
     if text in MN:
         return MN[text]
@@ -186,11 +192,43 @@ def security_headers(resp):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     resp.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    if request.endpoint == "static" and resp.status_code in (200, 304):
+        # A versioned address (?v=<content hash>) never changes what it holds, and neither does a
+        # font: browsers keep them, and Vercel serves them from its edge without waking Python.
+        if request.args.get("v") or request.path.startswith("/static/fonts/"):
+            resp.headers["Cache-Control"] = "public, max-age=31536000, s-maxage=31536000, immutable"
     if resp.mimetype == "text/html":
         # Back/Forward (mouse 4/5) must show the till as it is now, never a saved copy of a
         # finished sale - and after logout, Back must not show the shop's data.
         resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+def error_page(msg, code):
+    """Our own page (or JSON for the till) instead of the server's bare English one. It must
+    come out even when the database is what broke."""
+    if wants_json():
+        return jsonify(ok=False, error=msg), code
+    try:
+        return render_template("error.html", msg=msg), code
+    except Exception:
+        app.logger.exception("error page fell back to plain HTML")
+        from markupsafe import escape
+        return (f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+                f'<title>ERP</title><body style="font:16px system-ui;max-width:26rem;margin:20vh auto;padding:0 1rem">'
+                f'<p>{escape(tr(msg))}</p><p><a href="/pos">{escape(tr("Back to the till"))}</a></p>'), code
+
+
+@app.errorhandler(404)
+@app.errorhandler(405)
+@app.errorhandler(OverflowError)       # a 20-digit number in an address or a box: no such record
+def not_found(exc):
+    return error_page("That page or record was not found.", getattr(exc, "code", None) or 404)
+
+
+@app.errorhandler(500)
+def server_error(_exc):
+    return error_page("The server had a problem. Check whether your last step was saved, then try again.", 500)
 
 
 def wants_json():
@@ -301,12 +339,16 @@ def current_user():
         return g.user or None
     g.user = False
     if session.get("authed") and session.get("uid"):
-        row = db().execute("SELECT id, username, role, active FROM users WHERE id = ?",
-                           (session["uid"],)).fetchone()
+        # the trial date rides along: it is needed on every request and costs no extra trip
+        row = db().execute("SELECT id, username, role, active, (SELECT value FROM meta WHERE key = 'trial_until')"
+                           " AS trial_until FROM users WHERE id = ?", (session["uid"],)).fetchone()
         if row is not None and row["active"]:
             g.user = row
-            session["uname"] = row["username"]
-            session["role"] = row["role"]
+            # Only when it differs: any write here sends the whole cookie back, cart included, and
+            # a search answered late would then undo what was rung up since it was sent.
+            for key, value in (("uname", row["username"]), ("role", row["role"])):
+                if session.get(key) != value:
+                    session[key] = value
     return g.user or None
 
 
@@ -324,7 +366,77 @@ def login_gate():
         return None
     if wants_json():             # a till tap: say so, instead of handing the script a login page
         return jsonify(ok=False, error="You are logged out - reload the page and log in again."), 401
-    return redirect(url_for("login", nxt=request.path))
+    # only a page can be gone back to; /pos/checkout and friends answer nothing but POST
+    return redirect(url_for("login", nxt=request.path if request.method == "GET" else None))
+
+
+# ---------------------------------------------------------------------- trial
+# A new shop runs for TRIAL_DAYS days, then shows only the unlock page until the master password
+# is typed once. meta.trial_until holds the last day it works ('2027-01-15'), or 'unlocked'.
+# No such row: a shop from before trials existed - it is never locked.
+TRIAL_DAYS = 14
+# Only the hash is kept. To change the password, replace it with the output of:
+#   python3 -c "from werkzeug.security import generate_password_hash as h; import getpass; print(h(getpass.getpass()))"
+MASTER_HASH = "scrypt:32768:8:1$lyldx4VCUcBd9DPN$435bd7df04a5b7a4065bb14ce31bd952ee48d5595dc62c1853f3309052d1b20b5fb0362c9380cfb294bbc7a1f54f9d991047168a8b8e44c4bf48a129aaa9931b"
+
+
+def start_trial(conn):
+    """Called first thing on a database, before any table is made: a shop that already has
+    products tables was running before and gets no trial."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'products'").fetchone():
+        return
+    last_day = date.fromisoformat(now_local()[:10]) + timedelta(days=TRIAL_DAYS)
+    conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('trial_until', ?)", (last_day.isoformat(),))
+    conn.commit()
+
+
+def trial_left():
+    """Days the trial still has (0 = today is the last one, negative = over), or None: no limit.
+    It ends with the shop's day, never in the middle of a sale."""
+    user = current_user()
+    until = user["trial_until"] if user is not None else None
+    if not until or until == "unlocked":
+        return None
+    return (date.fromisoformat(until) - date.fromisoformat(now_local()[:10])).days
+
+
+@app.before_request
+def trial_gate():
+    """Runs after login_gate, so there is a user here."""
+    if request.endpoint in ("login", "logout", "static", "set_lang", "unlock"):
+        return None
+    left = trial_left()
+    if left is None or left >= 0:
+        return None
+    if wants_json():
+        return jsonify(ok=False, error="The trial has ended - reload the page to unlock the program.",
+                       code="TRIAL_ENDED"), 402
+    return redirect(url_for("unlock"))
+
+
+@app.route("/unlock", methods=["GET", "POST"])
+def unlock():
+    left = trial_left()
+    if left is None:
+        return redirect(url_for("pos"))
+    status = 200
+    if request.method == "POST":
+        key = "unlock:" + client_ip()
+        wait = throttle_left(key)
+        if wait:
+            flash(f"Too many wrong passwords. Try again in {wait}s.", "error")
+            status = 429
+        elif check_password_hash(MASTER_HASH, (request.form.get("master") or "").strip()):
+            throttle_clear(key)
+            db().execute("UPDATE meta SET value = 'unlocked' WHERE key = 'trial_until'")
+            db().commit()
+            app.logger.info("unlocked by %s", actor())
+            flash("Unlocked. There is no time limit any more.", "ok")
+            return redirect(url_for("pos"))
+        else:
+            throttle_fail(key)
+            flash("Wrong password.", "error")
+    return render_template("unlock.html", left=left, until=current_user()["trial_until"]), status
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -349,6 +461,7 @@ def login():
             session["uname"] = row["username"]
             session["role"] = row["role"]
             session["csrf"] = secrets.token_hex(16)   # fresh token per login
+            session["once"] = secrets.token_hex(12)
             session["cart"] = {}           # every cashier starts on a clean till
             session["sets"] = {}
             session["payments"] = []
@@ -394,6 +507,8 @@ ADMIN_ONLY = {"product_edit", "product_delete", "product_purge", "product_restor
 def csrf_gate():
     """Admin pages are gated on GET too (a cashier never sees the form), and the
     session token must come back on every mutating request (form field or header)."""
+    if request.endpoint == "static":
+        return None              # touching the session would make every style and font uncacheable
     if "csrf" not in session:
         session["csrf"] = secrets.token_hex(16)
     if "once" not in session:
@@ -603,6 +718,7 @@ def security_globals():
                                    + session.get("csrf", "") + '">'),
             "is_admin": is_admin(),
             "me": current_user(),
+            "trial": trial_left(),
             "ADMIN_ON": bool(ADMIN_PASSWORD),
             "LANG": lang()}
 
@@ -611,10 +727,18 @@ app.jinja_env.globals["VAT_PERCENT"] = VAT_PERCENT
 app.jinja_env.filters["money"] = money
 
 
+@lru_cache(maxsize=32)
+def content_hash(path, _mtime, _size):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:12]
+
+
 def asset_v(filename):
-    """Cache-buster so CSS changes show up on a plain reload."""
+    """Cache-buster taken from the file's content. Its date would not do: Vercel gives every
+    file the same one (2018), so the address never changed between versions."""
+    path = BASE / "static" / filename
     try:
-        return int((BASE / "static" / filename).stat().st_mtime)
+        st = path.stat()
+        return content_hash(str(path), st.st_mtime_ns, st.st_size)
     except OSError:
         return 0
 
@@ -923,25 +1047,23 @@ def close_db(_exc):
 
 class Row:
     """sqlite3.Row lookalike - dict-style rows from local SQLite and Turso alike."""
-    __slots__ = ("_names", "_vals")
+    __slots__ = ("_at", "_vals")
 
-    def __init__(self, names, vals):
-        self._names = names
+    def __init__(self, at, vals):
+        self._at = at                # {column name: position}, shared by every row of a result
         self._vals = tuple(vals)
 
     def keys(self):
-        return list(self._names)
+        return list(self._at)
 
     def items(self):
-        return list(zip(self._names, self._vals))
+        return [(name, self._vals[i]) for name, i in self._at.items()]
 
     def __getitem__(self, key):
-        if isinstance(key, int):
-            return self._vals[key]
-        return self._vals[self._names.index(key)]
+        return self._vals[key if isinstance(key, int) else self._at[key]]
 
     def __contains__(self, key):
-        return key in self._names if isinstance(key, str) else key in self._vals
+        return key in self._at if isinstance(key, str) else key in self._vals
 
     def __iter__(self):
         return iter(self._vals)
@@ -959,19 +1081,21 @@ class Result:
     def __init__(self, cur):
         self.lastrowid = cur.lastrowid
         self.rowcount = cur.rowcount
-        # libsql reports some column names uppercased (key -> KEY); the app speaks lowercase.
-        self._names = [str(d[0] or "").lower() for d in cur.description] if cur.description else []
+        self._at = {}
+        for i, d in enumerate(cur.description or ()):
+            # libsql reports some column names uppercased (key -> KEY); the app speaks lowercase.
+            self._at.setdefault(str(d[0] or "").lower(), i)
         self._rows = cur.fetchall() if cur.description else []
 
     def fetchall(self):
-        return [Row(self._names, r) for r in self._rows]
+        return [Row(self._at, r) for r in self._rows]
 
     def fetchone(self):
-        return Row(self._names, self._rows[0]) if self._rows else None
+        return Row(self._at, self._rows[0]) if self._rows else None
 
     def fetchmany(self, size=None):
         take = len(self._rows) if size is None else size
-        out = [Row(self._names, r) for r in self._rows[:take]]
+        out = [Row(self._at, r) for r in self._rows[:take]]
         self._rows = self._rows[take:]
         return out
 
@@ -1008,9 +1132,37 @@ def log_params(pid, delta, reason, sale_id=None, who=None):
     return (delta, delta, reason, who or actor(), sale_id, now_local(), pid)
 
 
-def log_stock(conn, pid, delta, reason, sale_id=None):
-    """One row per stock change: who, how much, why, when."""
-    conn.execute(LOG_SQL, log_params(pid, delta, reason, sale_id))
+def stock_moves(moves, reason, who, stamp, sale_id=None, loan_id=None):
+    """Statements that change the stock of any number of products, {product_id: +/-qty}: one log
+    line each, then the quantities. Two trips to the database, not two per product."""
+    if not moves:
+        return []
+    flat = [v for pid, delta in moves.items() for v in (pid, delta)]
+    moved = "WITH d(pid, n) AS (VALUES " + ", ".join("(?, ?)" for _ in moves) + ") "
+    return [(moved + """INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor, sale_id,
+                                                    loan_id, created_at)
+                        SELECT p.id, p.qty, p.qty + d.n, d.n, ?, ?, ?, ?, ? FROM d JOIN products p ON p.id = d.pid""",
+             flat + [reason, who, sale_id, loan_id, stamp]),
+            (moved + """UPDATE products SET qty = qty + (SELECT n FROM d WHERE d.pid = products.id)
+                        WHERE id IN (SELECT pid FROM d)""", flat)]
+
+
+def insert_parts(sql):
+    """'INSERT .. VALUES (?, ?) ..' -> (head, '(?, ?)', tail), or None when it is not that shape."""
+    m = re.match(r"\s*INSERT\b.*?\bVALUES\s*(?=\()", sql, re.S | re.I)
+    if not m:
+        return None
+    depth = 0
+    for i in range(m.end(), len(sql)):
+        depth += {"(": 1, ")": -1}.get(sql[i], 0)
+        if not depth:
+            return sql[:m.end()], sql[m.end():i + 1], sql[i + 1:]
+    return None
+
+
+def chunks(rows, size):
+    for i in range(0, len(rows), size):
+        yield rows[i:i + size]
 
 
 class DB:
@@ -1018,6 +1170,7 @@ class DB:
 
     def __init__(self, conn):
         self._c = conn
+        self._fk = False             # foreign keys not switched on yet, see execute()
 
     def _guard(self, fn, *args):
         try:
@@ -1027,13 +1180,39 @@ class DB:
         except Exception as exc:
             raise as_sqlite_error(exc) from exc
 
+    def _before(self, sql):
+        """SQLite ignores REFERENCES ... ON DELETE unless foreign keys are switched on, per
+        connection. Only writes need it, and on Turso it is a trip of its own, so it waits for
+        the first one - which is never inside a transaction yet, where it would do nothing."""
+        word = sql.lstrip()[:20].upper()
+        if word.startswith("PRAGMA FOREIGN_KEYS"):
+            self._fk = True          # the caller decides from here on (see migrate_money_to_integer)
+        elif not self._fk and not word.startswith(("SELECT", "PRAGMA")):
+            self._fk = True
+            try:
+                self._c.execute("PRAGMA foreign_keys = ON")
+            except Exception as exc:                  # a backend without the pragma
+                app.logger.warning("could not enable foreign keys: %s", exc)
+
     def execute(self, sql, args=()):
+        self._before(sql)
         return Result(self._guard(self._c.execute, sql, tuple(args)))
 
     def executemany(self, sql, seq):
-        return Result(self._guard(self._c.executemany, sql, [tuple(x) for x in seq]))
+        """Plain INSERT ... VALUES rows travel together, up to 200 at a time: libsql sends every
+        row of its own executemany separately, so 1,000 products would be 1,000 trips."""
+        self._before(sql)
+        seq = [tuple(x) for x in seq]
+        parts = insert_parts(sql) if len(seq) > 1 else None
+        if parts is None:
+            return Result(self._guard(self._c.executemany, sql, seq))
+        head, group, tail = parts
+        for some in chunks(seq, 200):
+            self._guard(self._c.execute, head + ", ".join([group] * len(some)) + tail,
+                        tuple(v for row in some for v in row))
 
     def executescript(self, sql):
+        self._before(sql)
         self._guard(self._c.executescript, sql)
 
     def script(self, statements):
@@ -1053,6 +1232,8 @@ class DB:
             for st in statements:
                 if isinstance(st, tuple):
                     sql, params = st
+                    if isinstance(params, list) and not params:
+                        continue                      # no rows: nothing to send
                     batch = isinstance(params, list) and all(isinstance(p, tuple) for p in params)
                     self.executemany(sql, params) if batch else self.execute(sql, tuple(params))
                 else:
@@ -1085,11 +1266,6 @@ def connect():
         raw = sqlite3.connect(DB_PATH)
         raw.row_factory = sqlite3.Row
         conn = DB(raw)
-    # SQLite ignores REFERENCES ... ON DELETE unless this is switched on, per connection.
-    try:
-        conn.execute("PRAGMA foreign_keys = ON")
-    except Exception as exc:                          # a backend without the pragma
-        app.logger.warning("could not enable foreign keys: %s", exc)
     return conn
 
 
@@ -1262,6 +1438,8 @@ def init_db(conn=None):
     conn = conn or connect()
     conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     marker = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    if marker is None:
+        start_trial(conn)
     if marker is not None and marker["value"] == SCHEMA_VERSION:
         seed_users(conn)             # cheap SELECT; re-seeds if the table is somehow empty
         conn.commit()
@@ -1320,14 +1498,10 @@ def init_db(conn=None):
 
 
 def payment_rows(active_only=False):
-    cache = g.setdefault("payment_rows", {})      # one round trip per request, not five
-    if active_only in cache:
-        return cache[active_only]
-    sql = "SELECT * FROM payment_methods"
-    if active_only:
-        sql += " WHERE active = 1"
-    cache[active_only] = db().execute(sql + " ORDER BY sort, id").fetchall()
-    return cache[active_only]
+    rows = g.get("payment_rows")                  # one round trip per request, not five
+    if rows is None:
+        rows = g.payment_rows = db().execute("SELECT * FROM payment_methods ORDER BY sort, id").fetchall()
+    return [r for r in rows if r["active"]] if active_only else rows
 
 
 def payment_map():
@@ -1395,10 +1569,12 @@ def supplier_rows():
 
 
 def to_int(value):
+    """A whole number the database can hold, or None."""
     try:
-        return int(str(value).strip())
+        n = int(str(value).strip())
     except (TypeError, ValueError):
         return None
+    return n if abs(n) < 2 ** 63 else None
 
 
 # ---------------------------------------------------------------- inventory
@@ -1430,8 +1606,12 @@ def order_by(sort, sdir):
     return f"ORDER BY {expr} {sdir.upper()}, p.id"
 
 
-def product_rows(q, cat_id, low, sort, sdir):
-    """Active products matching the inventory filter bar, in the requested order."""
+INV_PAGE = 200        # rows sent at a time; 3,000 products in one page were 2.8 MB, and Vercel stops at 4.5
+
+
+def product_rows(q, cat_id, low, sort, sdir, offset=None):
+    """Active products matching the inventory filter bar, in the requested order: (rows, how many
+    match, how many of those are low). offset=None reads them all, else one piece of INV_PAGE."""
     d = db()
     where = "p.active = 1"
     args = []
@@ -1444,16 +1624,21 @@ def product_rows(q, cat_id, low, sort, sdir):
         extra_sql, extra = category_filter(cat_id)
         where += extra_sql
         args += extra
+    if low in ("1", "on", "yes"):
+        where += " AND p.qty <= p.low_stock_at"
 
     sql = """SELECT p.*, c.name AS category, s.name AS supplier
              FROM products p
              LEFT JOIN categories c ON c.id = p.category_id
              LEFT JOIN suppliers s ON s.id = p.supplier_id
              WHERE """ + where + " " + order_by(sort, sdir)
-    rows = [dict(r) for r in d.execute(sql, args).fetchall()]
-    if low in ("1", "on", "yes"):
-        rows = [r for r in rows if r["qty"] <= r["low_stock_at"]]
-    return rows, sum(1 for r in rows if r["qty"] <= r["low_stock_at"])
+    if offset is None:
+        rows = [dict(r) for r in d.execute(sql, args).fetchall()]
+        return rows, len(rows), sum(1 for r in rows if r["qty"] <= r["low_stock_at"])
+    n = d.execute("SELECT COUNT(*), COALESCE(SUM(p.qty <= p.low_stock_at), 0) FROM products p WHERE " + where,
+                  args).fetchone()
+    rows = [dict(r) for r in d.execute(sql + " LIMIT ? OFFSET ?", args + [INV_PAGE, offset]).fetchall()]
+    return rows, n[0], n[1]
 
 
 @app.route("/inventory")
@@ -1485,10 +1670,12 @@ def inventory():
     q = request.args.get("q", "").strip()
     cat_id = to_int(request.args.get("cat"))
     low = request.args.get("low", "")
-    rows, low_count = product_rows(q, cat_id, low, sort, sdir)
-    low_total = d.execute("SELECT COUNT(*) FROM products WHERE active = 1 AND qty <= low_stock_at").fetchone()[0]
+    rows, count, low_count = product_rows(q, cat_id, low, sort, sdir, offset=0)
+    low_total = low_count                # the same number, unless the list is filtered
+    if q or cat_id is not None:
+        low_total = d.execute("SELECT COUNT(*) FROM products WHERE active = 1 AND qty <= low_stock_at").fetchone()[0]
 
-    return render_template("inventory.html", tab="products", products=rows, q=q,
+    return render_template("inventory.html", tab="products", products=rows, q=q, count=count,
                            cat_id=cat_id, low=low, low_count=low_count, low_total=low_total,
                            categories=categories, sort=sort, sdir=sdir)
 
@@ -1521,7 +1708,7 @@ def inventory_export():
     from openpyxl.styles import Font
     from openpyxl.utils import get_column_letter
     sort, sdir = sort_args()
-    rows, _ = product_rows(request.args.get("q", "").strip(), to_int(request.args.get("cat")),
+    rows, _, _ = product_rows(request.args.get("q", "").strip(), to_int(request.args.get("cat")),
                            request.args.get("low", ""), sort, sdir)
     lent = on_loan_qty(db())
     wb = Workbook()
@@ -1554,7 +1741,7 @@ def inventory_export():
 # ------------------------------------------------- import from the shop's own spreadsheet
 # importer.py understands the file; these routes are the three steps around it:
 # read (file -> rows + a guess), check (what each row would do, nothing written), apply.
-IMPORT_MAX_BYTES = 8 * 1024 * 1024
+IMPORT_MAX_BYTES = (4 if ON_VERCEL else 8) * 1024 * 1024       # Vercel itself refuses more than 4.5 MB
 IMPORT_FIELDS_HELP = ["Name", "SKU", "Barcode", "Category", "Supplier", "Cost", "Price", "Qty"]
 IMPORT_GROUPS = {"new": "new", "update": "update", "error": "error"}      # everything else is "other"
 IMPORT_CHANGE_LABELS = {"name": "Name", "sku": "SKU", "barcode": "Barcode", "category": "Category",
@@ -1727,7 +1914,8 @@ def inventory_import_apply():
 
     cats = {importer.fold(r["name"]): r["name"] for r in conn.execute("SELECT name FROM categories").fetchall()}
     sups = {importer.fold(r["name"]): r["name"] for r in conn.execute("SELECT name FROM suppliers").fetchall()}
-    stmts = []
+    stmts = []                       # new categories and suppliers go first: the products look them up by name
+    new, opening, changed, counted, delivered = [], [], [], [], {}
 
     def cat_name(v):
         if not v:
@@ -1759,55 +1947,54 @@ def inventory_import_apply():
         if r["status"] == "new":
             pid, next_id = next_id, next_id + 1
             qty = r.get("qty") or 0
-            stmts.append((f"""INSERT INTO products (id, sku, name, cost, price, qty, barcode, category_id, supplier_id,
-                                                    active, n_search, n_sku, n_barcode, created_at)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, {CAT}, {SUP}, 1, ?, ?, ?, ?)""",
-                          (pid, r["sku"], r["name"], r.get("cost") or 0, r.get("price") or 0, qty, r["barcode"],
-                           cname, sname, *product_stamp(r["sku"], r["name"], r["barcode"], None), at)))
+            new.append((pid, r["sku"], r["name"], r.get("cost") or 0, r.get("price") or 0, qty, r["barcode"],
+                        cname, sname, *product_stamp(r["sku"], r["name"], r["barcode"], None), at))
             if qty:
-                stmts.append(("INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor, created_at)"
-                              " VALUES (?, 0, ?, ?, ?, ?, ?)", (pid, qty, qty, reason, who, at)))
+                opening.append((pid, qty, qty, reason, who, at))
             added += 1
             continue
         old = existing[r["id"]]
         ch = set(r.get("changes") or [])
-        sets, args = [], []
-        name = r["name"] if "name" in ch else old["name"]
-        sku = r["sku"] if "sku" in ch else old["sku"]
-        barcode = r["barcode"] if "barcode" in ch else old["barcode"]
-        for f, v in (("name", name), ("sku", sku), ("barcode", barcode)):
-            if f in ch:
-                sets.append(f"{f} = ?")
-                args.append(v)
-        for f in ("cost", "price"):
-            if f in ch:
-                sets.append(f"{f} = ?")
-                args.append(r[f])
-        if "category" in ch:
-            sets.append(f"category_id = {CAT}")
-            args.append(cname)
-        if "supplier" in ch:
-            sets.append(f"supplier_id = {SUP}")
-            args.append(sname)
-        if "restore" in ch:
-            sets.append("active = 1")
+        now = {f: r[f] if f in ch else old[f] for f in ("name", "sku", "barcode")}
+        # NULL = leave it as it is now (the plan never changes anything to empty)
+        changed.append((r["id"], *(r[f] if f in ch else None for f in ("name", "sku", "barcode", "cost", "price")),
+                        cname if "category" in ch else None, sname if "supplier" in ch else None,
+                        1 if "restore" in ch else None,
+                        *product_stamp(now["sku"], now["name"], now["barcode"], old.get("brand"))))
         if "qty" in ch:
             if mode == "add":
-                stmts.append(("INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor, created_at)"
-                              " SELECT id, qty, qty + ?, ?, ?, ?, ? FROM products WHERE id = ?",
-                              (r["qty"], r["qty"], reason, who, at, r["id"])))
-                sets.append("qty = qty + ?")
-                args.append(r["qty"])
+                delivered[r["id"]] = r["qty"]
             else:
-                stmts.append(("INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor, created_at)"
-                              " SELECT id, qty, ?, ? - qty, ?, ?, ? FROM products WHERE id = ? AND qty <> ?",
-                              (r["new_qty"], r["new_qty"], reason, who, at, r["id"], r["new_qty"])))
-                sets.append("qty = ?")
-                args.append(r["new_qty"])
-        sets.append("n_search = ?, n_sku = ?, n_barcode = ?")
-        args += list(product_stamp(sku, name, barcode, old.get("brand")))
-        stmts.append((f"UPDATE products SET {', '.join(sets)} WHERE id = ?", (*args, r["id"])))
+                counted.append((r["id"], r["new_qty"]))
         updated += 1
+    stmts.append((f"""INSERT INTO products (id, sku, name, cost, price, qty, barcode, category_id, supplier_id,
+                                            active, n_search, n_sku, n_barcode, created_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, {CAT}, {SUP}, 1, ?, ?, ?, ?)""", new))
+    stmts.append(("INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor, created_at)"
+                  " VALUES (?, 0, ?, ?, ?, ?, ?)", opening))
+    for some in chunks(changed, 200):
+        stmts.append(("WITH d(id, name, sku, barcode, cost, price, cat, sup, restored, n_search, n_sku, n_barcode) AS (VALUES "
+                      + ", ".join("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)" for _ in some) + """)
+                      UPDATE products SET name = COALESCE(d.name, products.name), sku = COALESCE(d.sku, products.sku),
+                          barcode = COALESCE(d.barcode, products.barcode), cost = COALESCE(d.cost, products.cost),
+                          price = COALESCE(d.price, products.price),
+                          category_id = CASE WHEN d.cat IS NULL THEN products.category_id
+                                             ELSE (SELECT id FROM categories WHERE name = d.cat) END,
+                          supplier_id = CASE WHEN d.sup IS NULL THEN products.supplier_id
+                                             ELSE (SELECT id FROM suppliers WHERE name = d.sup ORDER BY id LIMIT 1) END,
+                          active = COALESCE(d.restored, products.active),
+                          n_search = d.n_search, n_sku = d.n_sku, n_barcode = d.n_barcode
+                      FROM d WHERE products.id = d.id""", [v for row in some for v in row]))
+    for some in chunks(list(delivered.items()), 200):
+        stmts += stock_moves(dict(some), reason, who, at)
+    for some in chunks(counted, 200):
+        count = "WITH d(pid, n) AS (VALUES " + ", ".join("(?, ?)" for _ in some) + ") "
+        flat = [v for row in some for v in row]
+        stmts.append((count + """INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor, created_at)
+                                 SELECT p.id, p.qty, d.n, d.n - p.qty, ?, ?, ? FROM d JOIN products p ON p.id = d.pid
+                                 WHERE p.qty <> d.n""", flat + [reason, who, at]))
+        stmts.append((count + "UPDATE products SET qty = (SELECT n FROM d WHERE d.pid = products.id)"
+                              " WHERE id IN (SELECT pid FROM d)", flat))
     stmts.append(("INSERT INTO settings (key, value) VALUES (?, ?)"
                   " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                   (import_map_key(rows, header), json.dumps({"mapping": {str(k): v for k, v in mapping.items()}}))))
@@ -1832,11 +2019,12 @@ def inventory_search():
     cat_id = to_int(request.args.get("cat"))
     low = request.args.get("low", "")
     filtered = bool(q) or cat_id is not None or low in ("1", "on", "yes")
-    rows, low_count = product_rows(q, cat_id, low, sort, sdir)
+    offset = max(to_int(request.args.get("offset")) or 0, 0)
+    rows, count, low_count = product_rows(q, cat_id, low, sort, sdir, offset=offset)
     return jsonify(
         rows=render_template("_inv_rows.html", products=rows),
-        count=len(rows),
-        note=tr("{n} product(s)", n=len(rows))
+        count=count, shown=offset + len(rows), more=offset + len(rows) < count,
+        note=tr("{n} product(s)", n=count)
              + (tr(" - {n} at or under reorder level", n=low_count) if low_count else ""),
         empty=tr("No products match these filters." if filtered
                  else "No products yet - add your first one."),
@@ -2124,7 +2312,9 @@ def parse_set_components(form):
         pid = to_int(pid_raw)
         if pid is None:
             continue
-        qty = to_int(qty_raw) or 1
+        qty = to_int(qty_raw)
+        if qty is None:              # empty means one; more digits than a number holds is a scan
+            qty = MAX_STOCK + 1 if (qty_raw or "").strip().isdecimal() else 1
         if qty <= 0:
             continue
         picked[pid] = picked.get(pid, 0) + qty
@@ -2134,6 +2324,8 @@ def parse_set_components(form):
 def validate_set_components(components):
     if not components:
         return "A set needs at least one product component."
+    if any(qty > MAX_STOCK for _, qty in components):
+        return "That quantity is too large - was a barcode scanned into the box?"
     rows = db().execute("""SELECT id FROM products WHERE active = 1
                            AND id IN (%s)""" % ",".join("?" * len(components)),
                         tuple(pid for pid, _ in components)).fetchall()
@@ -2462,33 +2654,20 @@ def cart_requirements(product_entries=None, cart_sets=None):
         product_entries, _ = cart_entries()
     if cart_sets is None:
         cart_sets, _ = set_entries()
-    conn = db()
-    need = {}
+    # every line was read a moment ago with its stock, so nothing is asked twice; the guard in
+    # checkout_statements() has the last word if another till sells in between
+    need, have = {}, {}
     for p, qty in product_entries:
         need[p["id"]] = need.get(p["id"], 0) + qty
+        have[p["id"]] = (p["name"], p["qty"])
     for s, qty in cart_sets:
         for c in s["components"]:
             need[c["id"]] = need.get(c["id"], 0) + qty * c["per_set"]
-    errors = []
-    remaining = {}
-    short = []
-    if need:
-        marks = ",".join("?" for _ in need)
-        found = {r["id"]: r for r in conn.execute(
-            f"SELECT id, name, qty FROM products WHERE active = 1 AND id IN ({marks})",
-            tuple(need)).fetchall()}
-    else:
-        found = {}
-    for pid, req in need.items():
-        p = found.get(pid)
-        if p is None:
-            errors.append(f"Cart item references product id {pid}, which is unavailable.")
-            continue
-        remaining[pid] = max(p["qty"] - req, 0)
-        if req > p["qty"]:
-            short.append({"id": pid, "name": p["name"], "need": req,
-                          "stock": p["qty"], "missing": req - p["qty"]})
-    return need, errors, remaining, short
+            have.setdefault(c["id"], (c["name"], c["stock"]))
+    remaining = {pid: max(have[pid][1] - req, 0) for pid, req in need.items()}
+    short = [{"id": pid, "name": have[pid][0], "need": req, "stock": have[pid][1], "missing": req - have[pid][1]}
+             for pid, req in need.items() if req > have[pid][1]]
+    return need, [], remaining, short
 
 
 def cart_goods_total(product_entries=None, cart_sets=None):
@@ -2584,20 +2763,18 @@ def set_catalog(q="", cat_id=None, need=None):
     wanted = query_words(q)
     if need is None:
         need, _, _, _ = cart_requirements()
-    # Two queries for every set instead of two queries per set.
+    # One query for the parts of every set; a part whose product is gone makes the set unsellable.
     comps_by_set, missing_by_set = {}, {}
-    for r in conn.execute("""SELECT sp.set_id, p.id, p.name, p.price, p.qty AS stock,
-                                   sp.qty AS per_set, p.category_id AS category_id
-                            FROM set_products sp
-                            JOIN products p ON p.id = sp.product_id AND p.active = 1
+    for r in conn.execute("""SELECT sp.set_id, sp.product_id, p.id, p.name, p.price, p.qty AS stock,
+                                    sp.qty AS per_set, p.category_id AS category_id, p.active
+                            FROM set_products sp LEFT JOIN products p ON p.id = sp.product_id
                             ORDER BY p.name""").fetchall():
-        comps_by_set.setdefault(r["set_id"], []).append(dict(r))
-    for r in conn.execute("""SELECT sp.set_id, sp.product_id, p.name, p.active
-                            FROM set_products sp
-                            LEFT JOIN products p ON p.id = sp.product_id""").fetchall():
-        if r["name"] is None:
+        if r["active"]:
+            comps_by_set.setdefault(r["set_id"], []).append(
+                {k: r[k] for k in ("id", "name", "price", "stock", "per_set", "category_id")})
+        elif r["name"] is None:
             missing_by_set.setdefault(r["set_id"], []).append(f"product id {r['product_id']} (purged)")
-        elif not r["active"]:
+        else:
             missing_by_set.setdefault(r["set_id"], []).append(f"{r['name']} (deleted)")
     out = []
     for s in sets:
@@ -2689,13 +2866,15 @@ def pos():
         products = d.execute(sql, args).fetchall()
 
     chips = [dict(r) for r in d.execute(
-        """SELECT c.id, c.name, COUNT(p.id) AS n, COALESCE(SUM(p.qty), 0) AS stock
+        """SELECT c.id, c.name, COUNT(p.id) AS n, COALESCE(SUM(p.qty), 0) AS stock, 0 AS loose
            FROM categories c LEFT JOIN products p ON p.category_id = c.id AND p.active = 1
-           GROUP BY c.id ORDER BY c.name""").fetchall()]
-    loose = d.execute("""SELECT COUNT(*) AS n, COALESCE(SUM(qty), 0) AS stock FROM products
-                         WHERE active = 1 AND category_id IS NULL""").fetchone()
-    if loose["n"]:
-        chips.append({"id": 0, "name": "No category", "n": loose["n"], "stock": loose["stock"]})
+           GROUP BY c.id
+           UNION ALL
+           SELECT 0, 'No category', COUNT(*), COALESCE(SUM(qty), 0), 1 FROM products
+           WHERE active = 1 AND category_id IS NULL
+           ORDER BY 5, 2""").fetchall()]
+    if not chips[-1]["n"]:
+        chips.pop()                      # every product has a category
 
     entries, goods_total = cart_entries()
     cart_sets, set_total = set_entries()
@@ -3192,7 +3371,7 @@ def pay_state(pays, goods_total):
             "surcharge": surcharge_total(pays),
             "paid": paid, "balance": max(whole(total - paid), 0),
             "change": max(whole(paid - total), 0), "lines": lines,
-            "can_complete": bool(pays) and (total - paid) <= 0 and not missing_note}
+            "can_complete": (bool(pays) or total <= 0) and (total - paid) <= 0 and not missing_note}
 
 
 @app.route("/pos/api/pay", methods=["POST"])
@@ -3296,10 +3475,10 @@ def pos_checkout():
     if not entries and not cart_sets:
         flash("Cart is empty.", "error")
         return pos_redirect(True)
-    if not pays:
+    total, paid, vat = pay_totals(db(), pays, goods_total)
+    if not pays and total > 0:
         flash("Add at least one payment (cash, card, bank transfer...).", "error")
         return pos_redirect(True)
-    total, paid, vat = pay_totals(db(), pays, goods_total)
     if paid < total:
         flash(f"Payments cover {money(paid)} of {money(total)} - "
               f"{money(total - paid)} still due.", "error")
@@ -3447,12 +3626,7 @@ def checkout_statements(sale_id, ref, entries, cart_sets, need_lines, pays, pm_m
                       [(sale_id, s["id"], s["name"], s["unit_price"], qty,
                         whole(s["unit_price"] * qty) - disc.get(f"s{s['id']}", 0), disc.get(f"s{s['id']}", 0),
                         norm(s["name"])) for s, qty in cart_sets]))
-    stmts.append(("""INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor,
-                                                sale_id, created_at)
-                    SELECT id, qty, qty - ?, ?, 'sale', ?, ?, ? FROM products WHERE id = ?""",
-                  [(qty, -qty, who, sale_id, stamp, pid) for pid, qty in need_lines]))
-    stmts.append(("UPDATE products SET qty = qty - ? WHERE id = ? AND qty >= ?",
-                  [(qty, pid, qty) for pid, qty in need_lines]))
+    stmts += stock_moves({pid: -qty for pid, qty in need_lines}, "sale", who, stamp, sale_id=sale_id)
     pay_rows = []
     for pay in pays:
         pm = pm_map.get(pay["method"]) or {}
@@ -3461,9 +3635,10 @@ def checkout_statements(sale_id, ref, entries, cart_sets, need_lines, pays, pm_m
                          pm.get("commission_percent") or 0, pm.get("commission_mode"),
                          absorbed_of(pm, pay["amount"]) + surcharge_of(pm, pay["amount"]),
                          note or None, norm(note)))
-    stmts.append(("""INSERT INTO payments (sale_id, method, amount, commission_percent,
-                                          commission_mode, commission_amount, note, n_note)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", pay_rows))
+    if pay_rows:
+        stmts.append(("""INSERT INTO payments (sale_id, method, amount, commission_percent,
+                                              commission_mode, commission_amount, note, n_note)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", pay_rows))
     return stmts
 
 
@@ -3473,18 +3648,17 @@ SALES_PAGE = int(os.environ.get("ERP_SALES_PAGE") or 100)
 
 def clean_day(value):
     """'2026-12-01' if it is a real date, else None."""
-    from datetime import date
     value = (value or "").strip()
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         return None
     try:
-        return date.fromisoformat(value).isoformat()
+        day = date.fromisoformat(value)
     except ValueError:
         return None
+    return value if 2000 <= day.year <= 2100 else None
 
 
 def next_day(day):
-    from datetime import date, timedelta
     return (date.fromisoformat(day) + timedelta(days=1)).isoformat()
 
 
@@ -4008,7 +4182,7 @@ def sale_void(sale_id):
     if sale["voided_at"]:
         flash(f"Sale {sale['ref']} was already voided.", "error")
         return redirect(url_for("receipt", sale_id=sale_id))
-    if sale["refunded"]:
+    if conn.execute("SELECT 1 FROM refunds WHERE sale_id = ? LIMIT 1", (sale_id,)).fetchone():
         flash(f"Sale {sale['ref']} already has a refund - refund the rest instead of voiding it.", "error")
         return redirect(url_for("receipt", sale_id=sale_id))
     loan = loan_of_sale(conn, sale_id)
@@ -4017,18 +4191,13 @@ def sale_void(sale_id):
               "cannot be voided. Use a refund (tick restock only for goods that really came back).", "error")
         return redirect(url_for("receipt", sale_id=sale_id))
     taken = stock_taken_by(conn, sale_id)
-    who = actor()
+    who, stamp = actor(), now_local()
     stmts = [
         # Two admins voiding at once: the second hits the guard and changes nothing.
-        ("INSERT INTO stock_guards (id) SELECT 1 FROM sales WHERE id = ?"
-         " AND (voided_at IS NOT NULL OR refunded > 0)", (sale_id,)),
-        ("UPDATE sales SET voided_at = ?, voided_by = ? WHERE id = ?", (now_local(), who, sale_id)),
-    ]
-    if taken:
-        stmts.append((LOG_SQL, [log_params(pid, qty, "sale voided", sale_id, who)
-                                for pid, qty in taken.items()]))
-        stmts.append(("UPDATE products SET qty = qty + ? WHERE id = ?",
-                      [(qty, pid) for pid, qty in taken.items()]))
+        ("INSERT INTO stock_guards (id) SELECT 1 FROM sales WHERE id = ? AND (voided_at IS NOT NULL"
+         " OR EXISTS (SELECT 1 FROM refunds WHERE sale_id = sales.id))", (sale_id,)),
+        ("UPDATE sales SET voided_at = ?, voided_by = ? WHERE id = ?", (stamp, who, sale_id)),
+    ] + stock_moves(taken, "sale voided", who, stamp, sale_id=sale_id)
     try:
         conn.script(stmts)
     except sqlite3.IntegrityError:
@@ -4153,11 +4322,7 @@ def sale_refund(sale_id):
             VALUES ((SELECT MAX(id) FROM refunds WHERE sale_id = ?), ?, ?, ?)""",
          [(sale_id, lid, q, per_line.get(lid, 0)) for lid, q in picks.items()]),
         ("UPDATE sales SET refunded = refunded + ? WHERE id = ?", (amount, sale_id)),
-    ]
-    if back:
-        stmts.append((LOG_SQL, [log_params(pid, q, "refund", sale_id, who) for pid, q in back.items()]))
-        stmts.append(("UPDATE products SET qty = qty + ? WHERE id = ?",
-                      [(q, pid) for pid, q in back.items()]))
+    ] + stock_moves(back, "refund", who, stamp, sale_id=sale_id)
     try:
         conn.script(stmts)
     except sqlite3.IntegrityError:
@@ -4258,12 +4423,7 @@ def lend_statements(loan_id, ref, stall_id, lines, need_lines, note, who):
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                   [(loan_id, ln["product_id"], ln["set_id"], ln["name"], ln["retail"], ln["price"],
                     ln["qty"], ln["price"] * ln["qty"], norm(ln["name"])) for ln in lines]))
-    stmts.append(("""INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor,
-                                                loan_id, created_at)
-                     SELECT id, qty, qty - ?, ?, 'loan', ?, ?, ? FROM products WHERE id = ?""",
-                  [(qty, -qty, who, loan_id, stamp, pid) for pid, qty in need_lines]))
-    stmts.append(("UPDATE products SET qty = qty - ? WHERE id = ? AND qty >= ?",
-                  [(qty, pid, qty) for pid, qty in need_lines]))
+    stmts += stock_moves({pid: -qty for pid, qty in need_lines}, "loan", who, stamp, loan_id=loan_id)
     return stmts
 
 
@@ -4583,19 +4743,6 @@ def stall_delete(sid):
     return redirect(url_for("stalls"))
 
 
-LOAN_LOG_SQL = """INSERT INTO inventory_logs (product_id, old_qty, new_qty, delta, reason, actor, loan_id,
-                                             created_at)
-                  SELECT id, qty, qty + ?, ?, ?, ?, ?, ? FROM products WHERE id = ?"""
-
-
-def loan_restock(lid, back, reason, who, stamp):
-    """Statements that put {product_id: qty} back on the shelf, logged against the loan."""
-    if not back:
-        return []
-    return [(LOAN_LOG_SQL, [(q, q, reason, who, lid, stamp, pid) for pid, q in back.items()]),
-            ("UPDATE products SET qty = qty + ? WHERE id = ?", [(q, pid) for pid, q in back.items()])]
-
-
 def loan_parts(conn, picks):
     """{product_id: qty} for [(loan_item, qty)] - sets broken into their parts."""
     back = {}
@@ -4651,7 +4798,7 @@ def loan_return(lid):
                  ("UPDATE loan_items SET returned_qty = returned_qty + ? WHERE id = ?",
                   [(q, it["id"]) for it, q in picks]),
                  ("UPDATE loans SET returned_amount = returned_amount + ? WHERE id = ?", (amount, lid))]
-        stmts += loan_restock(lid, loan_parts(conn, picks), "loan return", who, stamp)
+        stmts += stock_moves(loan_parts(conn, picks), "loan return", who, stamp, loan_id=lid)
         if closes:
             taken = dict((it["id"], q) for it, q in picks)
             kept = [(it, it["left"] - taken.get(it["id"], 0)) for it in items
@@ -4693,7 +4840,7 @@ def loan_cancel(lid):
     items = loan_item_rows(conn, lid)
     stmts = [(loan_cancel_guard_sql(), (lid, loan["returned_amount"], lid, sum(it["returned_qty"] for it in items))),
              ("UPDATE loans SET status = 'cancelled', closed_at = ? WHERE id = ?", (stamp, lid))]
-    stmts += loan_restock(lid, back, "loan cancelled", who, stamp)
+    stmts += stock_moves(back, "loan cancelled", who, stamp, loan_id=lid)
     if not run_loan_script(lambda c: stmts):
         flash("Someone changed this loan at the same moment - nothing was recorded. Check it and try again.",
               "error")
@@ -4705,12 +4852,29 @@ def loan_cancel(lid):
 # -------------------------------------------------- template globals
 @app.context_processor
 def erp_globals():
-    rows = payment_rows()
-    return {"PAY_METHODS": {r["key"]: tr(r["label"]) for r in rows},
-            "PAYMENT_METHODS": [dict(r) for r in rows]}
+    # looked up only when a template really uses it: most pages show no payments
+    return {"PAY_METHODS": LocalProxy(lambda: {r["key"]: tr(r["label"]) for r in payment_rows()})}
+
+
+def stored_secret_key():
+    """The key that signs session cookies when ERP_SECRET_KEY is not set: made once, kept in the
+    database. A new one per start would log everyone out, and empty their carts, on every restart
+    - and on Vercel, which runs several copies, at random."""
+    conn = connect()
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'secret_key'").fetchone()
+        if row is None:
+            conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('secret_key', ?)", (secrets.token_hex(32),))
+            conn.commit()
+            row = conn.execute("SELECT value FROM meta WHERE key = 'secret_key'").fetchone()
+        return row["value"]
+    finally:
+        conn.close()
 
 
 init_db()
+if not app.secret_key:
+    app.secret_key = stored_secret_key()
 
 if __name__ == "__main__":
     app.run(host=os.environ.get("ERP_HOST", "127.0.0.1"),

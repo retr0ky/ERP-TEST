@@ -86,7 +86,7 @@
     {% if can_refund %}
     <a class="btn ghost" href="{{ url_for('sale_refund', sale_id=sale['id']) }}">{{ _('Refund…') }}</a>
     {% endif %}
-    {% if is_admin and not sale['voided_at'] and not sale['refunded'] and not loan %}
+    {% if is_admin and not sale['voided_at'] and not refunds and not loan %}
     <form method="post" action="{{ url_for('sale_void', sale_id=sale['id']) }}" data-confirm="1">
 {{ csrf_field }}
       <button class="btn danger">{{ _('Void sale') }}</button>

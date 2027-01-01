@@ -14,6 +14,9 @@
     })();
   </script>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 2h22v26l-3.7-2.6-3.6 2.6-3.7-2.6-3.6 2.6-3.7-2.6L5 28z' fill='%2314171A'/%3E%3Cpath d='M16 8v14M11 12l10-3M11 16l10-3' stroke='%23FFD23F' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+  {# the two font files every page needs, fetched with the styles instead of after them: no text jump #}
+  {% for f in (['cyrillic', 'latin'] if LANG == 'mn' else ['latin']) %}<link rel="preload" href="{{ url_for('static', filename='fonts/onest-400-800-' ~ f ~ '.woff2') }}" as="font" type="font/woff2" crossorigin>
+  {% endfor %}
   <link rel="stylesheet" href="{{ url_for('static', filename='fonts.css') }}?v={{ asset_v('fonts.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_v('style.css') }}">
   <script>
@@ -46,7 +49,10 @@
 </head>
 <body>
   {% set ep = request.endpoint or '' %}
-  {% if me %}
+  {% set locked = trial is not none and trial < 0 %}
+  {% if me and locked %}
+  <header class="topbar no-print"><span class="brand"><span class="brand-mark" aria-hidden="true">₮</span><span class="brand-name">ERP</span></span></header>
+  {% elif me %}
   {% set nav_items = [
     ('pos', _('Sell'), ep.startswith('pos'), 'M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20 8H6.2M9 20.5h.01M17 20.5h.01'),
     ('inventory', _('Inventory'), ep in ('inventory', 'inventory_deleted', 'set_new', 'set_edit') or ep.startswith('product_') or ep.startswith('category_'), 'M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8'),
@@ -67,6 +73,7 @@
     </a>
     <span class="here" aria-hidden="true">{{ self.title() }}</span>
     <div class="userbox">
+      {% if trial is not none %}<a class="trial-chip{{ ' soon' if trial <= 3 }}" href="{{ url_for('unlock') }}">{{ _('Trial: last day') if trial == 0 else _('Trial: 1 day left') if trial == 1 else _('Trial: {n} days left', n=trial) }}</a>{% endif %}
       <span class="who"><b>{{ me['username'] }}</b> · {{ me['role'] | tr }}</span>
     </div>
   </header>
@@ -263,6 +270,13 @@
     try { if (!localStorage.getItem(k)) { localStorage.setItem(k, "1"); el.classList.add("land"); } } catch (e) {}
   });
   </script>
+  {% if me and not locked and request.endpoint != 'inventory_import' %}
+  {# Menu links and tabs are fetched while the pointer rests on them, so the page is there on the click.
+     Only pages that merely show things: never log out, unlock or a download. A fetched page is kept
+     as it was, so a page that changes data without reloading must not fetch what it changes: the
+     till skips itself (the cart), the import page skips everything. #}
+  <script type="speculationrules">{"prefetch": [{"source": "document", "where": {"selector_matches": "{% if request.endpoint == 'pos' %}.drawer-links a:not([href='/pos']){% else %}.drawer-links a, .tabs a{% endif %}"}, "eagerness": "moderate"}]}</script>
+  {% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

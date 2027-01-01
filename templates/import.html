@@ -92,9 +92,10 @@
     'hNew': _('{n} new products'), 'hUpd': _('{n} updated'), 'hErr': _('{n} rows with problems are left out.'),
     'hOk': _('All rows are fine.'), 'noneFound': _('none yet - press "Change columns"'),
     'apply': _('Import {n} products'), 'saving': _('Saving...'), 'failed': _('Something went wrong.'),
-    'more': _('Showing the first {shown} of {n}.'), 'col': _('Column {n}')
+    'more': _('Showing the first {shown} of {n}.'), 'col': _('Column {n}'), 'tooBig': _('The file is larger than {n} MB.', n=max_mb)
   } | tojson }};
   const CSRF = {{ csrf_token | tojson }};
+  const MAX_MB = {{ max_mb }};
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fill = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
@@ -115,6 +116,7 @@
   // ---- the file
   async function readFile(f) {
     if (!f) return;
+    if (f.size > MAX_MB * 1048576) { ERP.toast(T.tooBig, true); return; }
     $('imp-drop-text').textContent = T.reading;
     const fd = new FormData(); fd.append('file', f);
     const d = await post({{ url_for('inventory_import_read') | tojson }}, fd);

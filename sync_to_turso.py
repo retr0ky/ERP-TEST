@@ -52,7 +52,8 @@ def data_tables(local):
 
 
 def columns(conn, table):
-    return [r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+    # lower(): libsql lists a column called key as KEY, and a name that does not match is left out
+    return [r["name"].lower() for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
 
 
 def parents(local, table, tables):
