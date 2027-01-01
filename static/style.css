@@ -40,7 +40,6 @@
   --t-md: 1rem;       /* 16 */
   --t-lg: 1.25rem;    /* 20 */
   --t-xl: 1.75rem;    /* 28 */
-  --t-xxl: 2.5rem;    /* 40 */
   --r-ctl: 6px;
   --r-panel: 10px;
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -300,8 +299,6 @@ button { font: inherit; cursor: pointer; }
 .btn.ghost:hover { background: var(--surface-2); border-color: var(--ink-2); }
 .btn.danger { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
 .btn.danger:hover { background: var(--danger-bg); border-color: var(--danger); }
-.btn.solid-danger { background: var(--danger); color: #fff; }
-.btn.solid-danger:hover { background: color-mix(in srgb, var(--danger) 85%, #000); }
 .btn.tiny { min-height: 30px; padding: 0 .625rem; font-size: var(--t-xs); }
 .btn.big { min-height: 52px; padding: 0 1.5rem; font-size: var(--t-md); }
 .btn.warn, .btn.danger.warn { background: var(--danger); color: #fff; border-color: var(--danger); animation: nudge .3s var(--ease); }
@@ -328,7 +325,6 @@ tbody tr, table > tr { transition: background .12s; }
 tr:hover > td { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 tr:last-child > td { border-bottom: 0; }
 .sumrow > td { background: var(--surface-2); font-weight: 650; }
-tr:hover > td.nohover { background: none; }
 td.nowrap, .nowrap { white-space: nowrap; }
 
 /* ---------- page parts ---------- */
@@ -1348,7 +1344,6 @@ main.wc-main { max-width: none; padding: 1.25rem 1.5rem 4rem; }
 .imp-inline { display: inline-flex; align-items: center; gap: .5rem; font-size: var(--t-sm); color: var(--ink-2); }
 .imp-inline select { min-width: 0; max-width: 22rem; }
 .imp-flag { font-size: var(--t-xs); padding: .25rem .5rem; border-radius: 4px; background: color-mix(in srgb, var(--ok) 14%, var(--surface)); }
-.imp-h { margin: .5rem 0; }
 .imp-map-wrap { margin-bottom: 1rem; }
 table.imp-map { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: var(--t-sm); }
 table.imp-map th, table.imp-map td { padding: .5rem .625rem; border-bottom: 1px solid var(--rule); max-width: 16rem; text-align: left; vertical-align: top; }

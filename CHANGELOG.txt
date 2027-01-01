@@ -17,6 +17,7 @@ ERP CHANGELOG (single file from 2026-11-24 onward)
 - Speed: the stock list comes 200 rows at a time (10,000 products were 9 MB in one page, more than Vercel
   sends); stock changes and imports take a few trips to the database instead of some per product; styles and
   fonts are kept by the browser; menu pages are fetched while the pointer rests on the link.
+- Cleanup: unused translations, styles and parameters removed; new set / edit set share one form check.
 - No schema change. New: tests/test_trial.py, tests/test_handover.py, tests/shopdata.py.
 
 ==== 2026-12-24: Till and stock fixes from a full review ====

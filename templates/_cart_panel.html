@@ -79,9 +79,8 @@
         {% endif %}
       </div>
 
-      {% if short or cart_errors %}
+      {% if short %}
         <div class="shortrow">
-          {% for err in cart_errors %}<div class="serr">{{ err | tr }}</div>{% endfor %}
           {% for sh in short.values() %}
             <div>{{ _('{name}: the cart needs {need}, only {stock} in stock. Lower the quantity or remove it to sell.', name=sh['name'], need=sh['need'], stock=sh['stock']) }}</div>
           {% endfor %}
@@ -98,7 +97,7 @@
   {% if has_cart %}
     <input type="checkbox" id="pay-modal" class="modal-toggle" {% if open_pay %}checked{% endif %}>
     <div class="paybar no-print">
-      {% if short or cart_errors %}
+      {% if short %}
         <span class="btn big off" title="{{ _('Fix the out-of-stock lines first') }}">{{ _("Can't sell: out of stock") }}</span>
       {% else %}
         <label for="pay-modal" class="btn big" tabindex="0"

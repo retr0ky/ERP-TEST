@@ -175,7 +175,7 @@ chk(loans_n() == n, "empty cart cannot be lent")
 
 # race: the stock check passes, then another till takes the last units before the script runs
 real_req = A.cart_requirements
-A.cart_requirements = lambda e=None, s=None: (lambda t: (t[0], t[1], t[2], []))(real_req(e, s))
+A.cart_requirements = lambda e=None, s=None: (real_req(e, s)[0], [])
 run("UPDATE products SET qty = 1 WHERE id = ?", (TEA,))
 r, left = lend({TEA: 2}, {"stall_id": str(S1)})
 A.cart_requirements = real_req

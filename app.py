@@ -1093,12 +1093,6 @@ class Result:
     def fetchone(self):
         return Row(self._at, self._rows[0]) if self._rows else None
 
-    def fetchmany(self, size=None):
-        take = len(self._rows) if size is None else size
-        out = [Row(self._at, r) for r in self._rows[:take]]
-        self._rows = self._rows[take:]
-        return out
-
     def __iter__(self):
         return iter(self.fetchall())
 
@@ -1536,7 +1530,7 @@ def surcharge_total(pays):
     return whole(sum(surcharge_of(pm.get(p["method"]), p["amount"]) for p in pays))
 
 
-def pay_totals(conn, pays, goods_total):
+def pay_totals(pays, goods_total):
     """A surcharge rides on its payment line: the line's amount covers goods + VAT,
     the fee is charged on top. So it is added to both the total and what was paid,
     and the balance (what is still owed for the goods) does not move."""
@@ -2371,11 +2365,9 @@ def keep_sold_set(conn, sid, name, comps):
             (f"UPDATE loan_items SET set_id = {copy} WHERE set_id = ?", (sid,))]
 
 
-@app.route("/inventory/sets/new", methods=["GET", "POST"])
-def set_new():
-    if request.method == "GET":
-        return render_set_form(None, active_products(), url_for("set_new"), "Create set")
-    name = (request.form.get("name") or "").strip()
+def read_set_form(old_name=""):
+    """The set form as typed, and what is wrong with it: (name, description, price, parts, error or None)."""
+    name = (request.form.get("name") or old_name).strip()
     desc = (request.form.get("description") or "").strip()
     price_raw = (request.form.get("price") or "").strip()
     price = parse_amount(price_raw) if price_raw else None
@@ -2389,6 +2381,14 @@ def set_new():
         err = "Set price cannot be negative."
     else:
         err = validate_set_components(comps)
+    return name, desc, price, comps, err
+
+
+@app.route("/inventory/sets/new", methods=["GET", "POST"])
+def set_new():
+    if request.method == "GET":
+        return render_set_form(None, active_products(), url_for("set_new"), "Create set")
+    name, desc, price, comps, err = read_set_form()
     if err:
         flash(err, "error")
         return render_set_form({"name": name, "description": desc, "price": price,
@@ -2425,20 +2425,7 @@ def set_edit(sid):
                        for c in set_components(conn, sid)]
     if request.method == "GET":
         return render_set_form(s, active_products(), url_for("set_edit", sid=sid), "Save set")
-    name = (request.form.get("name") or s["name"]).strip()
-    desc = (request.form.get("description") or "").strip()
-    price_raw = (request.form.get("price") or "").strip()
-    price = parse_amount(price_raw) if price_raw else None
-    comps = parse_set_components(request.form)
-    err = None
-    if price_raw and price is None:
-        err = "Set price must be a whole amount, or empty for the parts total."
-    elif not name:
-        err = "Set name is required."
-    elif price is not None and price < 0:
-        err = "Set price cannot be negative."
-    else:
-        err = validate_set_components(comps)
+    name, desc, price, comps, err = read_set_form(s["name"])
     if err:
         flash(err, "error")
         s.update(name=name, description=desc, price=price,
@@ -2511,11 +2498,11 @@ def cart_context():
     disc = cart_discounts(entries, cart_sets)
     goods_total = whole(goods_total + set_total) - disc_total(disc)
     pays = payment_lines()
-    total, paid, vat = pay_totals(d, pays, goods_total)
+    total, paid, vat = pay_totals(pays, goods_total)
     held = d.execute("SELECT * FROM held_carts ORDER BY id DESC").fetchall()
-    _, cart_errors, _, shortages = cart_requirements(entries, cart_sets)
+    _, shortages = cart_requirements(entries, cart_sets)
     return dict(cart=entries, cart_sets=cart_sets, total=total, goods_total=goods_total, disc=disc,
-                vat=vat, short={s["id"]: s for s in shortages}, cart_errors=cart_errors,
+                vat=vat, short={s["id"]: s for s in shortages},
                 pays=pays, paid=paid, balance=max(total - paid, 0), change=max(paid - total, 0),
                 held=held, customer=customer_data(), surcharge=surcharge_total(pays),
                 q=(request.values.get("q") or "").strip(),
@@ -2524,7 +2511,7 @@ def cart_context():
                 open_pay=(request.values.get("open") or "").strip() == "1",
                 pay_methods=payment_rows(active_only=True),
                 NOTE_KEYS=[r["key"] for r in payment_rows(active_only=True) if r["requires_note"]],
-                pm_map=payment_map(), stalls=lend_stalls())
+                stalls=lend_stalls())
 
 
 def cart_partial():
@@ -2650,6 +2637,7 @@ def set_entries():
 
 
 def cart_requirements(product_entries=None, cart_sets=None):
+    """What the cart takes out of stock: ({product_id: qty}, [the products there are too few of])."""
     if product_entries is None:
         product_entries, _ = cart_entries()
     if cart_sets is None:
@@ -2664,10 +2652,9 @@ def cart_requirements(product_entries=None, cart_sets=None):
         for c in s["components"]:
             need[c["id"]] = need.get(c["id"], 0) + qty * c["per_set"]
             have.setdefault(c["id"], (c["name"], c["stock"]))
-    remaining = {pid: max(have[pid][1] - req, 0) for pid, req in need.items()}
     short = [{"id": pid, "name": have[pid][0], "need": req, "stock": have[pid][1], "missing": req - have[pid][1]}
              for pid, req in need.items() if req > have[pid][1]]
-    return need, [], remaining, short
+    return need, short
 
 
 def cart_goods_total(product_entries=None, cart_sets=None):
@@ -2762,7 +2749,7 @@ def set_catalog(q="", cat_id=None, need=None):
         return []
     wanted = query_words(q)
     if need is None:
-        need, _, _, _ = cart_requirements()
+        need, _ = cart_requirements()
     # One query for the parts of every set; a part whose product is gone makes the set unsellable.
     comps_by_set, missing_by_set = {}, {}
     for r in conn.execute("""SELECT sp.set_id, sp.product_id, p.id, p.name, p.price, p.qty AS stock,
@@ -2881,16 +2868,16 @@ def pos():
     disc = cart_discounts(entries, cart_sets)
     goods_total = whole(goods_total + set_total) - disc_total(disc)
     pays = payment_lines()
-    total, paid, vat = pay_totals(d, pays, goods_total)
+    total, paid, vat = pay_totals(pays, goods_total)
     held = d.execute("SELECT * FROM held_carts ORDER BY id DESC").fetchall()
-    need, cart_errors, _, shortages = cart_requirements(entries, cart_sets)
+    need, shortages = cart_requirements(entries, cart_sets)
     sets_for_pos = set_catalog(q, None, need)
     short_by_id = {s["id"]: s for s in shortages}
     cat_name = next((c["name"] for c in chips if c["id"] == cat_id), "Products")
     return render_template("pos.html", products=products, cart=entries, total=total,
                            goods_total=goods_total, disc=disc, vat=vat, sets=sets_for_pos,
                            cart_sets=cart_sets, short=short_by_id,
-                           cart_errors=cart_errors, home=home, shelf=shelf,
+                           home=home, shelf=shelf,
                            cat_name="Sets" if shelf else cat_name, q=q, cat=cat_id,
                            pays=pays, paid=paid, balance=max(total - paid, 0),
                            change=max(paid - total, 0), categories=chips, held=held,
@@ -2903,7 +2890,7 @@ def pos():
                            pay_methods=payment_rows(active_only=True),
                            NOTE_KEYS=[r["key"] for r in payment_rows(active_only=True)
                                       if r["requires_note"]],
-                           pm_map=payment_map(), stalls=lend_stalls())
+                           stalls=lend_stalls())
 
 
 @app.route("/pos/search")
@@ -2960,7 +2947,7 @@ def pos_scan():
         if row["qty"] <= 0:
             flash(f"{row['name']} has no stock.", "error")
         else:
-            err = add_to_cart(row["id"], row["name"], row["qty"])
+            err = add_to_cart(row["id"])
             if err:
                 flash(err, "error")
             else:
@@ -2968,7 +2955,7 @@ def pos_scan():
     return pos_redirect()
 
 
-def add_to_cart(pid, name, qty_available=None):
+def add_to_cart(pid):
     cart = session.get("cart", {})
     key = str(pid)
     if key not in cart and len(cart) >= MAX_CART_LINES:
@@ -2984,7 +2971,7 @@ def pos_add(pid):
     if p is None:
         flash("Product not found.", "error")
     else:
-        err = add_to_cart(pid, p["name"], p["qty"])
+        err = add_to_cart(pid)
         if err:
             flash(err, "error")
     return pos_redirect()
@@ -2999,7 +2986,7 @@ def pos_add_many():
         f"SELECT id, name FROM products WHERE active = 1 AND id IN ({marks})", tuple(set(pids))).fetchall()}
     problems = []
     for pid in pids:
-        err = add_to_cart(pid, names[pid]) if pid in names else "Product not found."
+        err = add_to_cart(pid) if pid in names else "Product not found."
         if err and err not in problems:
             problems.append(err)
     for err in problems:
@@ -3035,14 +3022,14 @@ def pos_add_set_items(sid):
     if missing:
         flash(f"{s['name']} cannot be added - component missing: {', '.join(missing)}.", "error")
         return pos_redirect()
-    need, _, _, _ = cart_requirements()
+    need, _ = cart_requirements()
     added, blocked = [], []
     for c in set_components(conn, sid):
         placed = 0
         for _ in range(max(c["per_set"], 1)):
             if need.get(c["id"], 0) + 1 > c["stock"]:
                 break
-            add_to_cart(c["id"], c["name"], c["stock"])
+            add_to_cart(c["id"])
             need[c["id"]] = need.get(c["id"], 0) + 1
             placed += 1
         if placed == c["per_set"]:
@@ -3305,7 +3292,7 @@ def pos_pay_exact():
         return pos_redirect(True)
     goods_total = cart_goods_total()
     pays = payment_lines()
-    total, paid, _ = pay_totals(db(), pays, goods_total)
+    total, paid, _ = pay_totals(pays, goods_total)
     remaining = whole(total - paid)
     if remaining <= 0:
         flash("Already fully paid.", "ok")
@@ -3351,7 +3338,7 @@ def pos_customer():
 
 def pay_state(pays, goods_total):
     pm = payment_map()
-    total, paid, vat = pay_totals(db(), pays, goods_total)
+    total, paid, vat = pay_totals(pays, goods_total)
     lines = []
     for i, p in enumerate(pays):
         m = pm.get(p["method"])
@@ -3407,7 +3394,7 @@ def pos_api_pay_exact():
         return jsonify(ok=False, error=err)
     goods_total = cart_goods_total()
     pays = payment_lines()
-    total, paid, _ = pay_totals(db(), pays, goods_total)
+    total, paid, _ = pay_totals(pays, goods_total)
     remaining = whole(total - paid)
     if remaining <= 0:
         return jsonify(ok=False, error="Already fully paid.")
@@ -3475,7 +3462,7 @@ def pos_checkout():
     if not entries and not cart_sets:
         flash("Cart is empty.", "error")
         return pos_redirect(True)
-    total, paid, vat = pay_totals(db(), pays, goods_total)
+    total, paid, vat = pay_totals(pays, goods_total)
     if not pays and total > 0:
         flash("Add at least one payment (cash, card, bank transfer...).", "error")
         return pos_redirect(True)
@@ -3492,16 +3479,15 @@ def pos_checkout():
         flash("Add the required note for: " + ", ".join(sorted(set(missing)))
               + " - which leasing app or provider did the client use?", "error")
         return pos_redirect(True)
-    need, cart_errors, _, shortages = cart_requirements(entries, cart_sets)
+    need, shortages = cart_requirements(entries, cart_sets)
     gone = {s["id"]: missing_set_components(db(), s["id"]) for s, _ in cart_sets}
     broken = [f"{s['name']} - component missing: {', '.join(gone[s['id']])}"
               for s, _ in cart_sets if gone[s["id"]]]
-    cart_errors += broken
-    if cart_errors or shortages:
+    if broken or shortages:
         if (dup := repeat_of("sale")):
             return dup
-        if cart_errors:
-            flash(" | ".join(cart_errors), "error")
+        if broken:
+            flash(" | ".join(broken), "error")
         if shortages:
             flash("Cannot sell - out of stock: " + ", ".join(
                 f"{s['name']} (needs {s['need']}, only {s['stock']} left)" for s in shortages),
@@ -4455,14 +4441,14 @@ def pos_lend():
     if not sum(ln["price"] * ln["qty"] for ln in lines):
         flash("A loan worth 0 is not a loan - give at least one item a price.", "error")
         return pos_redirect()
-    need, cart_errors, _, shortages = cart_requirements(entries, cart_sets)
-    cart_errors += [f"{s['name']} - component missing: {', '.join(gone)}"
-                    for s, _ in cart_sets if (gone := missing_set_components(db(), s["id"]))]
-    if cart_errors or shortages:
+    need, shortages = cart_requirements(entries, cart_sets)
+    broken = [f"{s['name']} - component missing: {', '.join(gone)}"
+              for s, _ in cart_sets if (gone := missing_set_components(db(), s["id"]))]
+    if broken or shortages:
         if (dup := repeat_of("loan")):
             return dup
-        if cart_errors:
-            flash(" | ".join(cart_errors), "error")
+        if broken:
+            flash(" | ".join(broken), "error")
         if shortages:
             flash("Cannot lend - out of stock: " + ", ".join(
                 f"{s['name']} (needs {s['need']}, only {s['stock']} left)" for s in shortages), "error")
@@ -4536,7 +4522,7 @@ def loan_item_rows(conn, lid):
     return out
 
 
-def payoff_statements(conn, loan, pays, kept, who, stamp):
+def payoff_statements(conn, loan, pays, kept, stamp):
     """Close a loan whose balance is now 0. pays: [(method, amount)] - every repayment,
     the one being recorded included; kept: [(loan_item, qty)] the stall keeps.
 
@@ -4662,7 +4648,7 @@ def loan_pay(lid):
                 "SELECT method, amount FROM loan_payments WHERE loan_id = ? ORDER BY paid_on, id",
                 (lid,)).fetchall()] + [(method, amount)]
             kept = [(it, it["left"]) for it in loan_item_rows(conn, lid) if it["left"] > 0]
-            sale_ref["id"], more = payoff_statements(conn, loan, pays, kept, who, stamp)
+            sale_ref["id"], more = payoff_statements(conn, loan, pays, kept, stamp)
             stmts += more
         return stmts
 
@@ -4800,13 +4786,13 @@ def loan_return(lid):
                  ("UPDATE loans SET returned_amount = returned_amount + ? WHERE id = ?", (amount, lid))]
         stmts += stock_moves(loan_parts(conn, picks), "loan return", who, stamp, loan_id=lid)
         if closes:
-            taken = dict((it["id"], q) for it, q in picks)
+            taken = {it["id"]: q for it, q in picks}
             kept = [(it, it["left"] - taken.get(it["id"], 0)) for it in items
                     if it["left"] - taken.get(it["id"], 0) > 0]
             pays = [(p["method"], p["amount"]) for p in conn.execute(
                 "SELECT method, amount FROM loan_payments WHERE loan_id = ? ORDER BY paid_on, id",
                 (lid,)).fetchall()]
-            stmts += payoff_statements(conn, loan, pays, kept, who, stamp)[1]
+            stmts += payoff_statements(conn, loan, pays, kept, stamp)[1]
         return stmts
 
     if not run_loan_script(build):

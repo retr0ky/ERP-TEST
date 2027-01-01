@@ -41,7 +41,7 @@
       {% endif %}
     </tr>
   {% else %}
-    <tr><td colspan="8" class="muted">{{ _('No open loans.') if tab == 'open' else _('No closed loans yet.') }}</td></tr>
+    <tr><td colspan="{{ 7 if tab == 'open' else 8 }}" class="muted">{{ _('No open loans.') if tab == 'open' else _('No closed loans yet.') }}</td></tr>
   {% endfor %}
   </tbody>
 </table>
